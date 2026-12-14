@@ -11,7 +11,7 @@
 // Storage: Vercel KV / Upstash Redis REST API.
 // SCORE_PASSCODE gates every write except the open ones (note, register,
 // waitlist, signWaiver). It has no default: unset, organizer changes are off.
-// It must be exactly 4 digits: the page's keypad takes 4.
+// 4 to 8 digits: the page's keypad takes up to 8.
 // Each tournament may set its own 4-digit results passcode (scorePin) that
 // may only do score / clearScore on that tournament. It is never returned
 // to non-organizers.
