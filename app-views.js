@@ -1,5 +1,7 @@
 // All rendering. Reads S (app-state.js) and TModel (app-core.js).
-function esc(s) { return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+// Escapes text for HTML text AND attribute values (quotes included), so a
+// name like `" autofocus onfocus=…` stays text inside value="…" or data-val="…".
+function esc(s) { return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;"); }
 function L(i) { return TModel.POOL_LETTERS[i]; }
 function when(t) {
   if (!t || !t.date) return "Date to be set";
