@@ -9,14 +9,17 @@
 //   open:       note                (no passcode) / removeNote (passcode)
 //
 // Storage: Vercel KV / Upstash Redis REST API.
-// SCORE_PASSCODE gates every write except `note` (defaults to 2074).
+// SCORE_PASSCODE gates every write except the open ones (note, register,
+// waitlist, signWaiver). It has no default: unset, organizer changes are off.
+// It must be exactly 4 digits: the page's keypad takes 4.
 // Each tournament may set its own 4-digit results passcode (scorePin) that
 // may only do score / clearScore on that tournament. It is never returned
 // to non-organizers.
 
 const URL_ = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
 const TOKEN = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
-const PIN = process.env.SCORE_PASSCODE || "2074";
+// No built-in default: without SCORE_PASSCODE, organizer changes are switched off.
+const PIN = String(process.env.SCORE_PASSCODE || "").trim();
 const DB_KEY = "hom:db";
 const STAMP_KEY = "hom:updated";
 const LEGACY_KEY = "hom2026:results";
@@ -310,7 +313,7 @@ export default async function (req, res) {
   try {
     if (req.method === "GET") {
       const { db, t } = await readDb();
-      const isAdmin = String(req.headers["x-pin"] || "") === String(PIN);
+      const isAdmin = !!PIN && String(req.headers["x-pin"] || "") === PIN;
       return res.status(200).json({ t, db: pub(db, isAdmin) });
     }
     if (req.method !== "POST") {
@@ -322,15 +325,28 @@ export default async function (req, res) {
     const OPEN = new Set(["note", "register", "waitlist", "signWaiver"]);   // actions that need no passcode
     const SCORE_ONLY = new Set(["score", "clearScore"]);      // actions a tournament's results passcode may do
     const pin = String(body.pin || "");
-    const isAdmin = pin === String(PIN);
+    const isAdmin = !!PIN && pin === PIN;
     const { db } = await readDb();
     const tourPin = (() => { const x = (db.tournaments || []).find(y => y.id === body.tournamentId); return x && /^\d{4}$/.test(x.scorePin || "") ? x.scorePin : ""; })();
     if (body.action === "checkScorePin") {
       return tourPin && pin === tourPin ? res.status(200).json({ ok: true }) : res.status(401).json({ error: "bad passcode" });
     }
+    // The page asks here which passcode it was given; it never holds a passcode itself.
+    if (body.action === "checkPin") {
+      if (isAdmin) return res.status(200).json({ ok: true, role: "admin" });
+      if (tourPin && pin === tourPin) return res.status(200).json({ ok: true, role: "score" });
+      return res.status(401).json({ error: "bad passcode" });
+    }
     const okPin = isAdmin || (SCORE_ONLY.has(body.action) && !!tourPin && pin === tourPin);
     if (!OPEN.has(body.action) && !okPin) {
       return res.status(401).json({ error: "bad passcode" });
+    }
+
+    // A results passcode equal to the organizer passcode used to be dropped silently;
+    // the page can no longer check this itself, so say so.
+    if (body.action === "create" || body.action === "update") {
+      const sp = body.tournament && body.tournament.scorePin != null ? String(body.tournament.scorePin).trim() : "";
+      if (sp && sp === String(PIN)) return res.status(409).json({ error: "Results passcode must be different from the organizer passcode." });
     }
 
     const find = id => db.tournaments.find(x => x.id === id);
