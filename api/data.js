@@ -20,6 +20,12 @@ const URL_ = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
 const TOKEN = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
 // No built-in default: without SCORE_PASSCODE, organizer changes are switched off.
 const PIN = String(process.env.SCORE_PASSCODE || "").trim();
+// Vercel sets VERCEL_ENV to "production", "preview" or "development". Only
+// production may change anything; previews (and `vercel dev`) read the live
+// data but never save. Outside Vercel (no VERCEL_ENV) writes are allowed.
+const VERCEL_ENV = process.env.VERCEL_ENV || "";
+const READ_ONLY = VERCEL_ENV !== "" && VERCEL_ENV !== "production";
+const READ_ONLY_MSG = "This is a preview copy of the site \u2014 it can't save. Use the live site.";
 const DB_KEY = "hom:db";
 const STAMP_KEY = "hom:updated";
 const LEGACY_KEY = "hom2026:results";
@@ -243,6 +249,7 @@ redis.call('SET', KEYS[1], ARGV[2])
 redis.call('SET', KEYS[2], ARGV[3])
 return 1`;
 async function writeDb(db) {
+  if (READ_ONLY) throw new Error("read-only deployment: not saving");
   if (!BASE.has(db)) throw new Error("writeDb: db was not read first");
   const base = BASE.get(db);
   const t = Math.max(Date.now(), (Number(base) || 0) + 1);
@@ -398,6 +405,8 @@ export default async function (req, res) {
   try {
     if (req.method === "GET") {
       const { db, t } = await readDb();
+      // Previews only ever get the public view, and touch no counters.
+      if (READ_ONLY) return res.status(200).json({ t, db: pub(db, false), readOnly: true });
       // A wrong x-pin just gets the public view, but it counts as a wrong guess.
       const g = await judgePin(req, String(req.headers["x-pin"] || ""), "", "");
       return res.status(200).json({ t, db: pub(db, g.isAdmin) });
@@ -407,6 +416,8 @@ export default async function (req, res) {
       return res.status(405).json({ error: "method not allowed" });
     }
 
+    // Previews refuse every change before reading anything or counting anything.
+    if (READ_ONLY) return res.status(403).json({ error: READ_ONLY_MSG });
     const body = typeof req.body === "string" ? JSON.parse(req.body || "{}") : (req.body || {});
     // Replay on a save conflict (someone else saved between our read and write).
     for (let attempt = 0; ; attempt++) {
