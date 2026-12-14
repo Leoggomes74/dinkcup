@@ -1,6 +1,5 @@
 // State, API access, routing, event handling.
 var API = "/api/data";
-var PASSCODE = "2074";
 var LKEY = "hom.db";
 var CLOUD = location.protocol !== "file:";
 
@@ -182,13 +181,20 @@ function pinKey(k) {
   if (k === "del") S.pin = S.pin.slice(0, -1);
   else if (S.pin.length < 4) S.pin += k;
   if (S.pin.length === 4) {
-    if (S.pin === PASSCODE) return grantPin("admin");
-    if (!S.gateScore || !S.gateTour) return pinBad();
-    var t = (S.db.tournaments || []).filter(function (x) { return x.id === S.gateTour; })[0];
-    if (!CLOUD) return t && t.scorePin && t.scorePin === S.pin ? grantPin("score") : pinBad();
+    // The server is the only place that knows the passcodes: it answers
+    // "admin" for the organizer passcode, "score" for this tournament's
+    // results passcode (only when the action is result entry), else 401.
+    if (!CLOUD) { toast("Passcodes need a connection"); return pinBad(); }
     S.pinChecking = true; render();
-    fetch(API, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "checkScorePin", tournamentId: S.gateTour, pin: S.pin }) })
-      .then(function (r) { S.pinChecking = false; if (r.ok) grantPin("score"); else pinBad(); })
+    fetch(API, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "checkPin", tournamentId: S.gateScore ? S.gateTour : "", pin: S.pin }) })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (j) {
+        S.pinChecking = false;
+        var role = j && j.role;
+        if (role === "admin") grantPin("admin");
+        else if (role === "score" && S.gateScore && S.gateTour) grantPin("score");
+        else pinBad();
+      })
       .catch(function () { toast("No connection"); pinBad(); });
     return;
   }
@@ -346,7 +352,6 @@ function dirInvalid(d) {
 function formValid(f) {
   var sp = String(f.scorePin || "").trim();
   if (sp && !/^\d{4}$/.test(sp)) return "Results passcode must be exactly 4 digits.";
-  if (sp && sp === PASSCODE) return "Results passcode must be different from the organizer passcode.";
   if (!String(f.name).trim()) return "Give the tournament a name.";
   if (f.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(f.email).trim())) return "Contact email doesn't look right.";
   if (f.endDate && f.date && (f.endDate + "T" + (f.endTime || "23:59")) < (f.date + "T" + (f.time || "00:00"))) return "The end date and time must be after the start.";

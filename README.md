@@ -118,32 +118,25 @@ browser.
    **Create Database** → **Upstash Redis** (this is what "Vercel KV" is now) →
    Free plan → connect it to this project. That adds the env vars the API route
    needs (`KV_REST_API_URL` / `KV_REST_API_TOKEN`, or the `UPSTASH_…` equivalents).
-3. **Set the scoring passcode** (next section).
+3. **Set the organizer passcode** (next section) — required.
 4. **Redeploy** so the new env vars are picked up.
 
 ## Setting the passcode
 
-The passcode lives in two places and **both must match**. If you skip this, it
-stays `2074` and everything still works.
-
-### Part A — the server (in Vercel)
+The organizer passcode lives in **one place only: Vercel**. The page never
+contains it; it asks the server whether a code is right. There is no default —
+until `SCORE_PASSCODE` is set, nobody can make organizer changes.
 
 1. Open your project on **vercel.com** → **Settings** → **Environment Variables**.
-2. Key: `SCORE_PASSCODE`  Value: your 4 digits, e.g. `7391`.
-3. Leave Production, Preview and Development all ticked → **Save**.
+2. Key: `SCORE_PASSCODE`  Value: **exactly 4 digits** (the keypad takes 4).
+   Don't reuse an old code, and don't put it in any file in this repo.
+3. Tick **Production** → **Save**.
 4. **Deployments** tab → **⋯** on the newest deployment → **Redeploy**.
    Environment variables only take effect on a new deployment.
 
-### Part B — the page
-
-1. Open `app-state.js`.
-2. Line 4:
-
-       var PASSCODE = "2074";
-
-3. Change it to the same digits, save, commit and push.
-
-If the keypad accepts a code but saving fails, the two values differ.
+Each tournament can also have its own 4-digit **results passcode** (set in
+tournament setup) that only enters and clears scores for that tournament. It
+must differ from the organizer passcode.
 
 ## How it works
 
