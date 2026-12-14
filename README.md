@@ -149,6 +149,38 @@ passcode.
 - If the server is unreachable the badge turns **RETRY** and the app falls back
   to that device's cached copy.
 
+## Saving, backups and restoring
+
+- **No lost saves.** Every save only goes through if nobody else saved since it
+  read the data; otherwise it re-reads and tries again (up to 10 times). If the
+  server is very busy, the page shows "Busy — please try again" instead of
+  losing anything.
+- **Never overwritten blindly.** If the stored data is ever unreadable or
+  missing, the server refuses to save and returns an error instead of
+  replacing it with fresh data. Restore a backup (below).
+- **Daily backups.** The first save of each day (UTC) copies the previous data
+  to `hom:backup:YYYY-MM-DD`, kept for 30 days.
+
+To restore: Vercel → project → **Storage** → your Redis database → open it in
+Upstash → **CLI**, then run (with the date you want):
+
+    COPY hom:backup:2026-12-14 hom:db REPLACE
+
+## Limits
+
+| What | Limit |
+| --- | --- |
+| Wrong passcodes, per device | 10 per 15 minutes |
+| Wrong results passcode, per tournament | 50 per hour (organizer passcode still works) |
+| Wrong organizer passcode, all devices | 1,000 per day |
+| Registration / waitlist, per device | 8 per 10 minutes |
+| Comments, per device | 6 per 10 minutes |
+| Waiver signatures, per device | 30 per 10 minutes |
+| Comment emails to the director, total | 30 per hour |
+
+Organizers (correct passcode) are never held by the form limits. Players on
+one shared Wi-Fi count as one device.
+
 ## API
 
 `GET /api/data` → `{ t, db }`
