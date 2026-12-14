@@ -221,10 +221,13 @@ async function readDb() {
   return { db, t: Number(BASE.get(db)) || 0 };
 }
 
-// Hide each tournament's results passcode from anyone but the organizer.
+// Hide results passcodes, waiver details and directors' emails from anyone but the organizer.
 function pub(db, isAdmin) {
   if (isAdmin) return db;
-  return { ...db, tournaments: (db.tournaments || []).map(x => { const { scorePin, waivers, ...rest } = x; return { ...rest, waivers: (waivers || []).map(w => ({ player: w.player, at: w.at, paper: !!w.paper })) }; }) };
+  return { ...db,
+    // Directors' emails are private: the public only sees their names.
+    directors: (db.directors || []).map(d => ({ id: d.id, first: d.first, last: d.last })),
+    tournaments: (db.tournaments || []).map(x => { const { scorePin, waivers, ...rest } = x; return { ...rest, waivers: (waivers || []).map(w => ({ player: w.player, at: w.at, paper: !!w.paper })) }; }) };
 }
 
 // Atomic compare-and-set save. Also keeps one backup per day (UTC): the first
