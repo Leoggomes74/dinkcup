@@ -34,8 +34,16 @@ const RESEND_KEY = process.env.RESEND_API_KEY || "";
 const MAIL_FROM = process.env.MAIL_FROM || "Tournament app <onboarding@resend.dev>";
 const APP_URL = process.env.APP_URL || "";
 const escH = s => String(s || "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+// At most this many comment emails per hour in total, so comment spam can't flood the inbox.
+const MAIL_PER_HOUR = 30;
 async function mailDirector(db, tour, note) {
   if (!GMAIL_USER && !RESEND_KEY) return;
+  try {
+    const key = "hom:mail:" + new Date().toISOString().slice(0, 13);
+    const n = Number(await kv(["INCR", key]));
+    if (n === 1) await kv(["EXPIRE", key, 2 * 60 * 60]);
+    if (n > MAIL_PER_HOUR) return;
+  } catch { return; }
   const nEv = note.ev ? (tour.events || []).find(e => e.id === note.ev) : null;
   const nType = nEv ? (db.eventTypes || []).find(x => x.id === nEv.eventTypeId) : null;
   const divName = nType ? nType.name : "";
@@ -185,23 +193,32 @@ function upgrade(db) {
   return db;
 }
 
+// Each db object read from KV remembers the save stamp it was read at; writeDb
+// only saves if nobody else has saved since (compare-and-set), else it throws
+// a conflict and the request is replayed on fresh data.
+const BASE = new WeakMap();
+class SaveConflict extends Error { constructor() { super("save conflict"); this.conflict = true; } }
+
 async function readDb() {
-  const [raw, t] = await Promise.all([kv(["GET", DB_KEY]), kv(["GET", STAMP_KEY])]);
-  if (raw) {
-    try {
-      const db = JSON.parse(raw);
-      if (db && Array.isArray(db.tournaments)) {
-        const before = db.v;
-        upgrade(db);
-        if (before !== 3) await writeDb(db);
-        return { db, t: Number(t) || 0 };
-      }
-    } catch { /* fall through to migration */ }
+  // One MGET so the data and its stamp are read at the same instant.
+  const [raw, stamp] = (await kv(["MGET", DB_KEY, STAMP_KEY])) || [null, null];
+  if (raw == null) {
+    // Nothing stored. Only seed a brand-new store: if a save stamp exists, data was
+    // there before and has gone missing — refuse rather than overwrite with a seed.
+    if (stamp != null) throw new Error("stored data is missing; not reseeding (restore a backup)");
+    const legacy = await kv(["GET", LEGACY_KEY]);
+    const db = migrate(legacy);
+    BASE.set(db, null);
+    await writeDb(db);
+    return { db, t: Number(BASE.get(db)) || Date.now() };
   }
-  const legacy = await kv(["GET", LEGACY_KEY]);
-  const db = migrate(legacy);
-  await writeDb(db);
-  return { db, t: Date.now() };
+  let db;
+  try { db = JSON.parse(raw); } catch { db = null; }
+  // Unreadable or malformed data is never replaced automatically.
+  if (!db || !Array.isArray(db.tournaments)) throw new Error("stored data is unreadable; not overwriting it (restore a backup)");
+  BASE.set(db, stamp);
+  if (db.v !== 3) { upgrade(db); await writeDb(db); }
+  return { db, t: Number(BASE.get(db)) || 0 };
 }
 
 // Hide each tournament's results passcode from anyone but the organizer.
@@ -210,12 +227,26 @@ function pub(db, isAdmin) {
   return { ...db, tournaments: (db.tournaments || []).map(x => { const { scorePin, waivers, ...rest } = x; return { ...rest, waivers: (waivers || []).map(w => ({ player: w.player, at: w.at, paper: !!w.paper })) }; }) };
 }
 
+// Atomic compare-and-set save. Also keeps one backup per day (UTC): the first
+// save of a day copies the previous data to hom:backup:YYYY-MM-DD for 30 days.
+const SAVE_LUA = `
+local cur = redis.call('GET', KEYS[2])
+if (cur or '') ~= ARGV[1] then return 0 end
+local old = redis.call('GET', KEYS[1])
+if old and redis.call('EXISTS', KEYS[3]) == 0 then
+  redis.call('SET', KEYS[3], old, 'EX', 2592000)
+end
+redis.call('SET', KEYS[1], ARGV[2])
+redis.call('SET', KEYS[2], ARGV[3])
+return 1`;
 async function writeDb(db) {
-  const t = Date.now();
-  await Promise.all([
-    kv(["SET", DB_KEY, JSON.stringify(db)]),
-    kv(["SET", STAMP_KEY, String(t)])
-  ]);
+  if (!BASE.has(db)) throw new Error("writeDb: db was not read first");
+  const base = BASE.get(db);
+  const t = Math.max(Date.now(), (Number(base) || 0) + 1);
+  const backupKey = "hom:backup:" + new Date().toISOString().slice(0, 10);
+  const ok = await kv(["EVAL", SAVE_LUA, "3", DB_KEY, STAMP_KEY, backupKey, base == null ? "" : String(base), JSON.stringify(db), String(t)]);
+  if (Number(ok) !== 1) throw new SaveConflict();
+  BASE.set(db, String(t));
   return t;
 }
 
@@ -344,6 +375,21 @@ async function judgePin(req, pin, tid, tourPin) {
 }
 const TOO_MANY = { error: "Too many wrong passcodes. Wait 15 minutes and try again." };
 
+// ---- limits on the forms anyone can use (no passcode) -------------------------
+// Per device (IP), per 10 minutes. Organizers (correct passcode) are not limited.
+// Generous enough for a few players sharing one Wi-Fi; they slow down mass fakes.
+const OPEN_LIMITS = { register: 8, waitlist: 8, note: 6, signWaiver: 30 };
+const OPEN_WINDOW = 10 * 60;
+async function openLimited(req, action) {
+  const max = OPEN_LIMITS[action];
+  if (!max) return false;
+  const key = "hom:open:" + action + ":" + clientIp(req);
+  const n = Number(await kv(["INCR", key]));
+  if (n === 1) await kv(["EXPIRE", key, OPEN_WINDOW]);
+  return n > max;
+}
+const TOO_MANY_OPEN = { error: "Too many requests from this device. Wait a few minutes and try again." };
+
 export default async function (req, res) {
   res.setHeader("Cache-Control", "no-store");
   try {
@@ -359,6 +405,23 @@ export default async function (req, res) {
     }
 
     const body = typeof req.body === "string" ? JSON.parse(req.body || "{}") : (req.body || {});
+    // Replay on a save conflict (someone else saved between our read and write).
+    for (let attempt = 0; ; attempt++) {
+      try { return await handlePost(req, res, body, attempt); }
+      catch (e) {
+        if (!(e && e.conflict) || attempt >= 9) throw e;
+        await new Promise(r => setTimeout(r, Math.random() * Math.min(1000, 25 * 2 ** attempt)));
+      }
+    }
+  } catch (e) {
+    console.error("api/data failed:", e && e.message);
+    if (e && e.conflict) return res.status(503).json({ error: "Busy — please try again" });
+    return res.status(500).json({ error: "server error" });
+  }
+}
+
+async function handlePost(req, res, body, attempt) {
+  {
     const OPEN = new Set(["note", "register", "waitlist", "signWaiver"]);   // actions that need no passcode
     const SCORE_ONLY = new Set(["score", "clearScore"]);      // actions a tournament's results passcode may do
     const pin = String(body.pin || "").slice(0, 16);
@@ -367,6 +430,8 @@ export default async function (req, res) {
     const g = await judgePin(req, pin, body.tournamentId, tourPin);
     if (g.limited) return res.status(429).json(TOO_MANY);
     const isAdmin = g.isAdmin;
+    // Count open-form use once per request (not again on a conflict replay).
+    if (OPEN.has(body.action) && !isAdmin && attempt === 0 && await openLimited(req, body.action)) return res.status(429).json(TOO_MANY_OPEN);
     if (body.action === "checkScorePin") {
       return g.scoreOk ? res.status(200).json({ ok: true }) : res.status(401).json({ error: "bad passcode" });
     }
@@ -766,8 +831,5 @@ export default async function (req, res) {
 
     const t = await writeDb(db);
     return res.status(200).json({ t, db: pub(db, isAdmin) });
-  } catch (e) {
-    console.error("api/data failed:", e && e.message);
-    return res.status(500).json({ error: "server error" });
   }
 }
