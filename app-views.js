@@ -1608,15 +1608,15 @@ function gate() {
   if (!S.gate) return "";
   return '<div class="back2" data-act="gateclose" data-back="1"><div class="sheet gate">' +
     '<div class="h"><b>' + (S.gateScore ? 'Passcode' : 'Organizer passcode') + '</b><button data-act="gateclose">CLOSE</button></div>' +
-    '<div class="msg">' + (S.pinChecking ? 'Checking\u2026' : S.gateScore ? 'Enter the organizer passcode or this tournament\u2019s results passcode.' : 'Organizer passcode required. A results passcode only enters game results.') + '</div>' +
-    '<div class="dots">' + [0, 1, 2, 3].map(function (i) {
+    '<div class="msg">' + (S.pinChecking ? 'Checking\u2026' : S.gateScore ? 'Enter the organizer passcode or this tournament\u2019s results passcode, then tap Enter.' : 'Organizer passcode required, then tap Enter. A results passcode only enters game results.') + '</div>' +
+    '<div class="dots">' + Array.apply(null, Array(Math.max(PIN_MIN, S.pin.length))).map(function (_, i) {
       return '<i class="' + (S.bad ? "bad" : (S.pin.length > i ? "on" : "")) + '"></i>';
     }).join('') + '</div>' +
     '<div class="keys">' + [1, 2, 3, 4, 5, 6, 7, 8, 9].map(function (n) {
       return '<button data-act="pin" data-val="' + n + '">' + n + '</button>';
     }).join('') +
     '<button class="wide" data-act="pin" data-val="del">Delete</button><button data-act="pin" data-val="0">0</button>' +
-    '<button class="wide" data-act="gateclose">Cancel</button></div></div></div>';
+    '<button class="wide ok" data-act="pin" data-val="ok"' + (S.pin.length < PIN_MIN || S.pinChecking ? ' disabled' : '') + '>Enter</button></div></div></div>';
 }
 
 function confirmBox() {

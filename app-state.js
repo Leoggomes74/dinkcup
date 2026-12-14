@@ -175,30 +175,34 @@ function grantPin(role) {
   else if (then) then();
 }
 function pinBad() { S.bad = true; S.pinChecking = false; render(); }
+// Passcodes are 4 to 8 digits. Nothing is checked until Enter, so the
+// organizer passcode can be longer than a tournament's 4-digit results passcode.
+var PIN_MIN = 4, PIN_MAX = 8;
 function pinKey(k) {
   if (S.pinChecking) return;
   if (S.bad) { S.pin = ""; S.bad = false; }
   if (k === "del") S.pin = S.pin.slice(0, -1);
-  else if (S.pin.length < 4) S.pin += k;
-  if (S.pin.length === 4) {
-    // The server is the only place that knows the passcodes: it answers
-    // "admin" for the organizer passcode, "score" for this tournament's
-    // results passcode (only when the action is result entry), else 401.
-    if (!CLOUD) { toast("Passcodes need a connection"); return pinBad(); }
-    S.pinChecking = true; render();
-    fetch(API, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "checkPin", tournamentId: S.gateScore ? S.gateTour : "", pin: S.pin }) })
-      .then(function (r) { return r.ok ? r.json() : null; })
-      .then(function (j) {
-        S.pinChecking = false;
-        var role = j && j.role;
-        if (role === "admin") grantPin("admin");
-        else if (role === "score" && S.gateScore && S.gateTour) grantPin("score");
-        else pinBad();
-      })
-      .catch(function () { toast("No connection"); pinBad(); });
-    return;
-  }
+  else if (k === "ok") return pinSubmit();
+  else if (/^\d$/.test(k) && S.pin.length < PIN_MAX) S.pin += k;
   render();
+}
+function pinSubmit() {
+  if (S.pin.length < PIN_MIN) { toast("Enter at least " + PIN_MIN + " digits"); return; }
+  // The server is the only place that knows the passcodes: it answers
+  // "admin" for the organizer passcode, "score" for this tournament's
+  // results passcode (only when the action is result entry), else 401.
+  if (!CLOUD) { toast("Passcodes need a connection"); return pinBad(); }
+  S.pinChecking = true; render();
+  fetch(API, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "checkPin", tournamentId: S.gateScore ? S.gateTour : "", pin: S.pin }) })
+    .then(function (r) { return r.ok ? r.json() : null; })
+    .then(function (j) {
+      S.pinChecking = false;
+      var role = j && j.role;
+      if (role === "admin") grantPin("admin");
+      else if (role === "score" && S.gateScore && S.gateTour) grantPin("score");
+      else pinBad();
+    })
+    .catch(function () { toast("No connection"); pinBad(); });
 }
 
 // ---- score sheet -----------------------------------------------------------
@@ -906,6 +910,12 @@ document.addEventListener("input", function (e) {
   S.form[el.getAttribute("data-field")] = el.value;
 });
 document.addEventListener("keydown", function (e) {
+  if (S.gate) {
+    if (/^\d$/.test(e.key)) { e.preventDefault(); return pinKey(e.key); }
+    if (e.key === "Backspace") { e.preventDefault(); return pinKey("del"); }
+    if (e.key === "Enter") { e.preventDefault(); return pinKey("ok"); }
+    if (e.key === "Escape") { S.gate = null; S.gateThen = null; S.pin = ""; return render(); }
+  }
   if (e.key === "Enter" && e.target && e.target.getAttribute && e.target.getAttribute("data-field") === "schedQ") {
     e.preventDefault();
     S.schedQ = e.target.value;

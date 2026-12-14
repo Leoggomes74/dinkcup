@@ -297,3 +297,8 @@ body{font-feature-settings:"tnum" 0}
 .srow.dropa{box-shadow:0 -3px 0 0 var(--green),var(--sh)}
 .srow.dropb{box-shadow:0 3px 0 0 var(--green),var(--sh)}
 body.dragon{cursor:grabbing;user-select:none;-webkit-user-select:none}
+/* passcode keypad: Enter submits (organizer passcodes can be 4–8 digits) */
+.keys button.ok{background:var(--green);color:#fff}
+.keys button.ok:hover{background:var(--green2,#245536)}
+.keys button.ok:disabled{opacity:.45;cursor:default}
+.dots{flex-wrap:wrap}
