@@ -33,7 +33,7 @@ const GMAIL_PASS = (process.env.GMAIL_APP_PASSWORD || "").replace(/\s+/g, "");
 const RESEND_KEY = process.env.RESEND_API_KEY || "";
 const MAIL_FROM = process.env.MAIL_FROM || "Tournament app <onboarding@resend.dev>";
 const APP_URL = process.env.APP_URL || "";
-const escH = s => String(s || "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const escH = s => String(s || "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 async function mailDirector(db, tour, note) {
   if (!GMAIL_USER && !RESEND_KEY) return;
   const nEv = note.ev ? (tour.events || []).find(e => e.id === note.ev) : null;
@@ -308,13 +308,50 @@ function sanitizeTournament(body, existing) {
   };
 }
 
+// ---- passcode guess limits ---------------------------------------------------
+// Wrong passcodes are counted in KV. Limits:
+//   per device (IP)            10 wrong in 15 min  -> that device gets 429 for any passcode
+//   per tournament results pin 50 wrong in 1 hour  -> that tournament's results passcode is paused
+//   organizer passcode, total  1000 wrong in 24 h  -> organizer passcode paused for everyone
+// A correct passcode is never counted. Requests without a passcode are never limited.
+const LIMITS = { ip: [10, 15 * 60], tour: [50, 60 * 60], all: [1000, 24 * 60 * 60] };
+const clientIp = req => String(req.headers["x-real-ip"] || String(req.headers["x-forwarded-for"] || "").split(",")[0] || "").trim().slice(0, 45) || "unknown";
+const failKeys = (ip, tid) => ({ ip: "hom:fail:ip:" + ip, all: "hom:fail:all", tour: tid ? "hom:fail:t:" + String(tid).slice(0, 80) : "" });
+async function failCounts(keys) {
+  const list = [keys.ip, keys.all].concat(keys.tour ? [keys.tour] : []);
+  const r = (await kv(["MGET", ...list])) || [];
+  return { ip: Number(r[0]) || 0, all: Number(r[1]) || 0, tour: keys.tour ? Number(r[2]) || 0 : 0 };
+}
+async function noteFailure(keys, countTour) {
+  const bump = async (key, ttl) => { const n = await kv(["INCR", key]); if (Number(n) === 1) await kv(["EXPIRE", key, ttl]); };
+  await bump(keys.ip, LIMITS.ip[1]);
+  await bump(keys.all, LIMITS.all[1]);
+  if (countTour && keys.tour) await bump(keys.tour, LIMITS.tour[1]);
+}
+// Decides what a passcode grants, applying the limits. tourPin: that tournament's results passcode or "".
+// Returns { isAdmin, scoreOk, limited } — limited: true means answer 429.
+async function judgePin(req, pin, tid, tourPin) {
+  if (!pin) return { isAdmin: false, scoreOk: false, limited: false };
+  const keys = failKeys(clientIp(req), tourPin ? tid : "");
+  const c = await failCounts(keys);
+  if (c.ip >= LIMITS.ip[0]) return { isAdmin: false, scoreOk: false, limited: true };
+  const adminPaused = c.all >= LIMITS.all[0], tourPaused = c.tour >= LIMITS.tour[0];
+  const adminMatch = !!PIN && pin === PIN, scoreMatch = !!tourPin && pin === tourPin;
+  if (adminMatch) return adminPaused ? { isAdmin: false, scoreOk: false, limited: true } : { isAdmin: true, scoreOk: false, limited: false };
+  if (scoreMatch) return tourPaused ? { isAdmin: false, scoreOk: false, limited: true } : { isAdmin: false, scoreOk: true, limited: false };
+  await noteFailure(keys, !!tourPin);
+  return { isAdmin: false, scoreOk: false, limited: false };
+}
+const TOO_MANY = { error: "Too many wrong passcodes. Wait 15 minutes and try again." };
+
 export default async function (req, res) {
   res.setHeader("Cache-Control", "no-store");
   try {
     if (req.method === "GET") {
       const { db, t } = await readDb();
-      const isAdmin = !!PIN && String(req.headers["x-pin"] || "") === PIN;
-      return res.status(200).json({ t, db: pub(db, isAdmin) });
+      // A wrong x-pin just gets the public view, but it counts as a wrong guess.
+      const g = await judgePin(req, String(req.headers["x-pin"] || ""), "", "");
+      return res.status(200).json({ t, db: pub(db, g.isAdmin) });
     }
     if (req.method !== "POST") {
       res.setHeader("Allow", "GET, POST");
@@ -324,20 +361,22 @@ export default async function (req, res) {
     const body = typeof req.body === "string" ? JSON.parse(req.body || "{}") : (req.body || {});
     const OPEN = new Set(["note", "register", "waitlist", "signWaiver"]);   // actions that need no passcode
     const SCORE_ONLY = new Set(["score", "clearScore"]);      // actions a tournament's results passcode may do
-    const pin = String(body.pin || "");
-    const isAdmin = !!PIN && pin === PIN;
+    const pin = String(body.pin || "").slice(0, 16);
     const { db } = await readDb();
     const tourPin = (() => { const x = (db.tournaments || []).find(y => y.id === body.tournamentId); return x && /^\d{4}$/.test(x.scorePin || "") ? x.scorePin : ""; })();
+    const g = await judgePin(req, pin, body.tournamentId, tourPin);
+    if (g.limited) return res.status(429).json(TOO_MANY);
+    const isAdmin = g.isAdmin;
     if (body.action === "checkScorePin") {
-      return tourPin && pin === tourPin ? res.status(200).json({ ok: true }) : res.status(401).json({ error: "bad passcode" });
+      return g.scoreOk ? res.status(200).json({ ok: true }) : res.status(401).json({ error: "bad passcode" });
     }
     // The page asks here which passcode it was given; it never holds a passcode itself.
     if (body.action === "checkPin") {
       if (isAdmin) return res.status(200).json({ ok: true, role: "admin" });
-      if (tourPin && pin === tourPin) return res.status(200).json({ ok: true, role: "score" });
+      if (g.scoreOk) return res.status(200).json({ ok: true, role: "score" });
       return res.status(401).json({ error: "bad passcode" });
     }
-    const okPin = isAdmin || (SCORE_ONLY.has(body.action) && !!tourPin && pin === tourPin);
+    const okPin = isAdmin || (SCORE_ONLY.has(body.action) && g.scoreOk);
     if (!OPEN.has(body.action) && !okPin) {
       return res.status(401).json({ error: "bad passcode" });
     }
@@ -728,6 +767,7 @@ export default async function (req, res) {
     const t = await writeDb(db);
     return res.status(200).json({ t, db: pub(db, isAdmin) });
   } catch (e) {
-    return res.status(500).json({ error: String(e.message || e) });
+    console.error("api/data failed:", e && e.message);
+    return res.status(500).json({ error: "server error" });
   }
 }
