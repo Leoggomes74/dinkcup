@@ -166,6 +166,13 @@ Upstash → **CLI**, then run (with the date you want):
 
     COPY hom:backup:2026-12-14 hom:db REPLACE
 
+## Preview deployments are read-only
+
+Only the Production deployment can change anything. Preview deployments (and
+`vercel dev`) show the live data but refuse every save, registration, comment
+and passcode with "This is a preview copy of the site — it can't save." They
+don't touch the database at all, not even the passcode counters.
+
 ## Limits
 
 | What | Limit |

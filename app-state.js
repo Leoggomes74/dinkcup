@@ -196,6 +196,7 @@ function pinSubmit() {
   fetch(API, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "checkPin", tournamentId: S.gateScore ? S.gateTour : "", pin: S.pin }) })
     .then(function (r) {
       if (r.status === 429) { toast("Too many wrong passcodes — wait 15 minutes", 3500); return null; }
+      if (r.status === 403) return r.json().then(function (j) { toast((j && j.error) || "Can't sign in here", 3500); return null; });
       return r.ok ? r.json() : null;
     })
     .then(function (j) {
