@@ -667,8 +667,116 @@ function dayIndex(tour) {
 }
 var STAGE_RANK = { pool: 0, sf: 1, bronze: 2, final: 3 };
 function stageRank(m) { return m.stage === "pool" ? 0 : (m.roundRank != null ? m.roundRank : (STAGE_RANK[m.stage] == null ? 0 : STAGE_RANK[m.stage])); }
-function autoOrder(tour) {
-  var cfg = seqOf(tour), evs = (tour && tour.events) || [], dIdx = dayIndex(tour), buckets = {};
+// ---- running-order planner -------------------------------------------------
+// Simulates the day on the courts: each game gets an estimated length from its
+// format, every court runs its games one after another, and a game can only
+// start when its court is free, its players are free and (for knockout games)
+// the earlier stages of its division are finished. The same simulation deals
+// the courts for any order (master), so courts always match the order.
+var EST_MIN = { to11win1: 13, to11win2: 14, to15win2: 19, bo3to11: 35 }; // incl. changeover
+function estMin(m) { return EST_MIN[m && m.fmtKey] || 14; }
+function clockMin(s) { var x = /^(\d{1,2}):(\d{2})/.exec(String(s || "")); return x ? (+x[1]) * 60 + (+x[2]) : null; }
+function pkey(s) { return String(s == null ? "" : s).trim().toLowerCase(); }
+// Everyone in a game, as tokens: players by name (so someone entered in two
+// divisions is one person), or the team name when players aren't known yet.
+function peopleOf(e, m) {
+  var out = [];
+  if (m.pa || m.pb) {
+    (m.pa || []).concat(m.pb || []).forEach(function (p) { if (pkey(p)) out.push("p:" + pkey(p)); });
+    return out;
+  }
+  [m.teamA, m.teamB].forEach(function (nm) {
+    if (!nm) return;
+    var t = ((e && e.teams) || []).filter(function (x) { return x.name === nm; })[0];
+    var ps = t ? (t.players || []).filter(function (p) { return pkey(p); }) : [];
+    if (ps.length) ps.forEach(function (p) { out.push("p:" + pkey(p)); });
+    else out.push("t:" + (e && e.id) + ":" + pkey(nm));
+  });
+  return out;
+}
+// One game as the planner sees it.
+function planItem(tour, e, m, di, divRank, dIdx, cfg) {
+  return {
+    key: e.id + "|" + m.id, ev: e, m: m, div: di, divRank: divRank,
+    day: cfg.byDay ? (dIdx[evDay(tour, e)] || 0) : 0,
+    rank: stageRank(m), dur: estMin(m), people: peopleOf(e, m),
+    played: m.status === "done" || m.status === "live"
+  };
+}
+function Sim(tour, cfg) {
+  this.tour = tour; this.cfg = cfg;
+  this.cn = courtsOf(tour); this.nC = Math.max(1, this.cn.length);
+  this.cmap = (tour && tour.courtMap) || {};
+  this.load = []; for (var i = 0; i < this.nC; i++) this.load.push(0);
+  this.day = null;
+}
+Sim.prototype.startDay = function (day, items) {
+  this.day = day; this.free = []; this.last = []; this.load = [];
+  for (var i = 0; i < this.nC; i++) { this.free.push(0); this.last.push(null); this.load.push(0); }
+  this.busy = {}; this.count = {}; this.stageEnd = {}; this.stageLeft = {};
+  // Divisions that start later than the first one can't play before their time.
+  var tour = this.tour, base = null, self = this;
+  this.offset = {};
+  items.forEach(function (g) {
+    var t = clockMin(g.ev.time || (tour && tour.time));
+    if (t != null && (base == null || t < base)) base = t;
+  });
+  items.forEach(function (g) {
+    var t = clockMin(g.ev.time || (tour && tour.time));
+    self.offset[g.ev.id] = base != null && t != null ? Math.max(0, t - base) : 0;
+    var k = g.ev.id + "@" + g.rank;
+    self.stageLeft[k] = (self.stageLeft[k] || 0) + 1;
+  });
+  var durs = items.map(function (g) { return g.dur; }).sort(function (a, b) { return a - b; });
+  this.gap = durs.length ? durs[0] : 13;  // resting = sitting out at least one game
+};
+Sim.prototype.okCourts = function (g) {
+  if (!this.cn.length) return [0];
+  var c = this.okCache || (this.okCache = {});
+  return c[g.ev.id] || (c[g.ev.id] = evCourts(this.tour, g.ev));
+};
+Sim.prototype.court = function (g) {
+  var ok = this.okCourts(g), ov = this.cmap[g.key];
+  if (this.cn.length && ov != null && ok.indexOf(+ov) >= 0) return { idx: +ov, manual: true };
+  var best = -1;
+  for (var i = 0; i < ok.length; i++) {
+    var c = ok[i];
+    if (best < 0 || this.free[c] < this.free[best] || (this.free[c] === this.free[best] && this.load[c] < this.load[best])) best = c;
+  }
+  return { idx: best, manual: false };
+};
+// Earliest start for g on court c, and whether anyone would play back to back.
+Sim.prototype.timing = function (g, c) {
+  var ready = this.offset[g.ev.id] || 0, last = -Infinity, self = this;
+  g.people.forEach(function (p) {
+    var b = self.busy[p];
+    if (b != null) { if (b > ready) ready = b; if (b > last) last = b; }
+  });
+  var se = this.stageEnd[g.ev.id] || {};
+  Object.keys(se).forEach(function (r) { if (+r < g.rank && se[r] > ready) ready = se[r]; });
+  var start = Math.max(this.free[c], ready);
+  return { start: start, b2b: last > -Infinity && start - last < this.gap };
+};
+// Knockout games wait until every earlier-stage game of their division is placed.
+Sim.prototype.unlocked = function (g) {
+  for (var k in this.stageLeft) {
+    var at = k.lastIndexOf("@"), eid = k.slice(0, at), r = +k.slice(at + 1);
+    if (eid === g.ev.id && r < g.rank && this.stageLeft[k] > 0) return false;
+  }
+  return true;
+};
+Sim.prototype.place = function (g) {
+  var ct = this.court(g), c = ct.idx, tm = this.timing(g, c), end = tm.start + g.dur, self = this;
+  this.free[c] = end; this.load[c]++; this.last[c] = g.ev.id;
+  g.people.forEach(function (p) { self.busy[p] = end; self.count[p] = (self.count[p] || 0) + 1; });
+  var se = this.stageEnd[g.ev.id] || (this.stageEnd[g.ev.id] = {});
+  se[g.rank] = Math.max(se[g.rank] || 0, end);
+  this.stageLeft[g.ev.id + "@" + g.rank]--;
+  return { idx: this.cn.length ? c : -1, manual: ct.manual, start: tm.start, end: end, b2b: tm.b2b };
+};
+
+function planItems(tour) {
+  var cfg = seqOf(tour), evs = (tour && tour.events) || [], dIdx = dayIndex(tour);
   var pos = evs.map(function (e, i) { return i; });
   if (cfg.divOrder === "time") pos.sort(function (x, y) {
     var a = (cfg.byDay ? "" : evDay(tour, evs[x])) + (evs[x].time || (tour && tour.time) || "");
@@ -676,27 +784,169 @@ function autoOrder(tour) {
     return a < b ? -1 : a > b ? 1 : x - y;
   });
   var rankOfDiv = {}; pos.forEach(function (di, r) { rankOfDiv[di] = r; });
+  var items = [];
   evs.forEach(function (e, di) {
-    var v = build(e), day = cfg.byDay ? dIdx[evDay(tour, e)] : 0;
-    var add = function (m) {
-      var rk = cfg.stages ? stageRank(m) : 0, bk = day + ":" + rk;
-      var t = buckets[bk] || (buckets[bk] = { day: day, rank: rk, divs: {} });
-      (t.divs[rankOfDiv[di]] || (t.divs[rankOfDiv[di]] = [])).push(e.id + "|" + m.id);
-    };
+    var v = build(e), add = function (m) { items.push(planItem(tour, e, m, di, rankOfDiv[di], dIdx, cfg)); };
     v.pool.forEach(add);
     if (v.ko) v.ko.matches.forEach(add);
     if (v.elim) v.elim.forEach(function (b) { b.matches.forEach(add); });
     if (v.combined) v.combined.matches.forEach(add);
   });
-  var out = [];
-  Object.keys(buckets).map(function (k) { return buckets[k]; })
-    .sort(function (a, b) { return a.day - b.day || a.rank - b.rank; })
-    .forEach(function (t) {
-      var qs = Object.keys(t.divs).map(Number).sort(function (a, b) { return a - b; }).map(function (r) { return t.divs[r].slice(); });
-      if (cfg.mode === "block") { qs.forEach(function (q) { out.push.apply(out, q); }); return; }
-      var left = qs.reduce(function (n, q) { return n + q.length; }, 0);
-      while (left > 0) qs.forEach(function (q) { if (q.length) { out.push(q.shift()); left--; } });
+  items.forEach(function (g, i) { g.idx = i; });
+  return { cfg: cfg, items: items };
+}
+
+// The automatic running order.
+//   alternate (default): plan each day on the courts, game by game: fill the
+//     court that frees up first with the best available game. "Best" weighs,
+//     in this priority: nobody plays back to back, the court gets a different
+//     division than its last game, the day finishes as early as possible.
+//     Several weightings are tried; the plan with the lowest planCost wins
+//     and is then polished by local swaps (polishPlan).
+//   block: every game of division 1, then division 2, ... (unchanged).
+// Games already played or in progress keep their places at the top.
+var PLAN_TRIES = [
+  // [back-to-back cost, repeat cost (x typical game), minutes credit per game still to play, tie jitter]
+  [1, 0.33, 0, 0], [2, 0.33, 0, 0], [4, 0.5, 0, 0], [2, 0.6, 1.5, 0], [4, 0.6, 1.5, 0], [8, 0.6, 3, 0],
+  [2, 0.33, 1.5, 1], [4, 0.5, 1.5, 2], [8, 0.6, 3, 3], [4, 0.33, 3, 4], [8, 0.33, 1.5, 5], [2, 0.6, 3, 6]
+];
+function rng(seed) { var a = seed >>> 0; return function () { a = (a + 0x6D2B79F5) >>> 0; var t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+function planDay(tour, cfg, list, current, w) {
+  var sim = new Sim(tour, cfg), out = [], groupOf = function (g) { return cfg.stages ? g.rank : 0; };
+  sim.startDay(0, list);
+  var rand = w[3] ? rng(w[3] * 7919) : null, score = { b2b: 0, b2bPool: 0, repeat: 0, finish: 0 };
+  list.filter(function (g) { return g.played; })
+    .sort(function (a, b) { return (current[a.key] != null ? current[a.key] : 1e9) - (current[b.key] != null ? current[b.key] : 1e9) || a.idx - b.idx; })
+    .forEach(function (g) { var pl = sim.place(g); out.push(g.key); score.finish = Math.max(score.finish, pl.end); });
+  var left = list.filter(function (g) { return !g.played; });
+  var d = left.map(function (g) { return g.dur; }).sort(function (a, b) { return a - b; });
+  var typical = d.length ? d[Math.floor(d.length / 2)] : 14;
+  var remain = {};
+  left.forEach(function (g) { g.people.forEach(function (p) { remain[p] = (remain[p] || 0) + 1; }); g.jit = rand ? rand() : 0; });
+  while (left.length) {
+    var grp = Math.min.apply(null, left.map(groupOf));
+    var cands = left.filter(function (g) { return groupOf(g) === grp && sim.unlocked(g); });
+    if (!cands.length) cands = left.filter(function (g) { return groupOf(g) === grp; });
+    // Which divisions still have games (in this group) that may use each court.
+    var onCourt = [];
+    for (var ci = 0; ci < sim.nC; ci++) onCourt.push({});
+    left.forEach(function (h) { if (groupOf(h) === grp) sim.okCourts(h).forEach(function (c) { onCourt[c][h.ev.id] = 1; }); });
+    var best = null;
+    cands.forEach(function (g) {
+      var c = sim.court(g).idx, tm = sim.timing(g, c);
+      var others = Object.keys(onCourt[c]).some(function (id) { return id !== g.ev.id; });
+      var repeat = sim.last[c] === g.ev.id && others;
+      var played = 0, waited = Infinity, rem = 0;
+      g.people.forEach(function (p) {
+        played += sim.count[p] || 0; if ((remain[p] || 0) > rem) rem = remain[p];
+        var b = sim.busy[p]; if (b == null) waited = -Infinity; else if (b < waited) waited = b;
+      });
+      var cost = tm.start + (tm.b2b ? w[0] * typical : 0) + (repeat ? w[1] * typical : 0) - w[2] * rem;
+      var s = { cost: cost, played: played, waited: waited, g: g, b2b: tm.b2b, repeat: repeat };
+      var better = !best || cost < best.cost - 1e-9;
+      if (!better && Math.abs(cost - best.cost) < 1e-9) {
+        var k = (played - best.played) || (waited < best.waited ? -1 : waited > best.waited ? 1 : 0) || (rand ? g.jit - best.g.jit : 0) || (g.divRank - best.g.divRank) || (g.idx - best.g.idx);
+        better = k < 0;
+      }
+      if (better) best = s;
     });
+    var pl = sim.place(best.g); out.push(best.g.key);
+    if (pl.b2b) { score.b2b++; if (best.g.rank === 0) score.b2bPool++; }
+    if (best.repeat) score.repeat++;
+    score.finish = Math.max(score.finish, pl.end);
+    best.g.people.forEach(function (p) { remain[p]--; });
+    left.splice(left.indexOf(best.g), 1);
+  }
+  return { keys: out, score: score };
+}
+// Scores a finished day plan by replaying it: back-to-back games, games that
+// repeat their court's last division while another division could have used
+// that court, and the finish time. Returns null if a knockout game would come
+// before an earlier stage of its own division.
+function scorePlan(tour, cfg, played, order) {
+  var sim = new Sim(tour, cfg), all = played.concat(order), sc = { b2b: 0, b2bPool: 0, repeat: 0, finish: 0 };
+  sim.startDay(0, all);
+  played.forEach(function (g) { var pl = sim.place(g); if (pl.end > sc.finish) sc.finish = pl.end; });
+  var grp = function (g) { return cfg.stages ? g.rank : 0; };
+  // remaining games per (group, court, division) to tell whether another division could use a court
+  var rem = {};
+  order.forEach(function (g) { sim.okCourts(g).forEach(function (c) { var k = grp(g) + ":" + c; (rem[k] = rem[k] || {})[g.ev.id] = (rem[k][g.ev.id] || 0) + 1; }); });
+  for (var i = 0; i < order.length; i++) {
+    var g = order[i];
+    if (!sim.unlocked(g)) return null;
+    var c = sim.court(g).idx, k = grp(g) + ":" + c, others = false, m = rem[k] || {};
+    for (var id in m) if (id !== g.ev.id && m[id] > 0) { others = true; break; }
+    var repeat = sim.last[c] === g.ev.id && others, pl = sim.place(g);
+    if (pl.b2b) { sc.b2b++; if (g.rank === 0) sc.b2bPool++; }
+    if (repeat) sc.repeat++;
+    if (pl.end > sc.finish) sc.finish = pl.end;
+    sim.okCourts(g).forEach(function (cc) { var kk = grp(g) + ":" + cc; rem[kk][g.ev.id]--; });
+  }
+  return sc;
+}
+// One number per plan, in minutes: the day's finish time, plus 10 minutes for
+// every back-to-back game and 3 for every same-division repeat on a court. So a
+// back-to-back is removed when that costs less than 10 minutes of day length.
+var COST_B2B = 10, COST_REPEAT = 3;
+function planCost(sc) { return sc.finish + COST_B2B * sc.b2b + COST_REPEAT * sc.repeat; }
+function betterScore(a, b) { return !b || planCost(a) < planCost(b) - 1e-9 || (Math.abs(planCost(a) - planCost(b)) < 1e-9 && a.b2b < b.b2b); }
+// Polishes a plan: swaps games up to 10 places apart (within the same stage)
+// and keeps every swap that improves the score, within a fixed work budget.
+function polishPlan(tour, cfg, played, order, sc) {
+  var n = order.length, budget = Math.max(300, Math.min(2000, Math.floor(150000 / Math.max(1, n)))), used = 0, improved = true;
+  var grp = function (g) { return cfg.stages ? g.rank : 0; };
+  while (improved && used < budget) {
+    improved = false;
+    for (var i = 0; i < n && used < budget; i++) {
+      for (var j = i + 1; j < Math.min(n, i + 11) && used < budget; j++) {
+        if (grp(order[i]) !== grp(order[j])) continue;
+        var t = order[i]; order[i] = order[j]; order[j] = t; used++;
+        var ns = scorePlan(tour, cfg, played, order);
+        if (ns && betterScore(ns, sc)) { sc = ns; improved = true; }
+        else { t = order[i]; order[i] = order[j]; order[j] = t; }
+      }
+    }
+  }
+  return sc;
+}
+function autoOrder(tour) {
+  var P = planItems(tour), cfg = P.cfg, items = P.items;
+  var days = {};
+  items.forEach(function (g) { (days[g.day] = days[g.day] || []).push(g); });
+  var current = {}; ((tour && tour.order) || []).forEach(function (k, i) { if (current[k] == null) current[k] = i; });
+  var out = [];
+  Object.keys(days).map(Number).sort(function (a, b) { return a - b; }).forEach(function (day) {
+    var list = days[day];
+    if (cfg.mode === "block") {
+      var sim = new Sim(tour, cfg); sim.startDay(day, list);
+      var grp = function (g) { return cfg.stages ? g.rank : 0; };
+      list.filter(function (g) { return g.played; })
+        .sort(function (a, b) { return (current[a.key] != null ? current[a.key] : 1e9) - (current[b.key] != null ? current[b.key] : 1e9) || a.idx - b.idx; })
+        .forEach(function (g) { out.push(g.key); });
+      list.filter(function (g) { return !g.played; })
+        .sort(function (a, b) { return grp(a) - grp(b) || a.divRank - b.divRank || a.idx - b.idx; })
+        .forEach(function (g) { out.push(g.key); });
+      return;
+    }
+    // More tries for smaller days (each try costs about games² work); the
+    // extra tries use fixed seeds, so every device builds the same order.
+    var n = list.filter(function (g) { return !g.played; }).length || 1;
+    var tries = PLAN_TRIES.slice(), want = Math.max(PLAN_TRIES.length, Math.min(80, Math.floor(250000 / (n * n))));
+    for (var i = 0; tries.length < want; i++) { var r0 = rng(1000 + i); tries.push([1 + r0() * 15, r0() * 1.2, r0() * 6, 50 + i]); }
+    var best = null;
+    for (var ti = 0; ti < tries.length; ti++) {
+      var r = planDay(tour, cfg, list, current, tries[ti]), sc = r.score;
+      if (!best || betterScore(sc, best.score)) best = r;
+      if (best.score.b2bPool === 0 && best.score.repeat === 0) break;  // nothing left to fix (knockout back-to-backs are built in)
+    }
+    // Polish the winner by local swaps, then use it.
+    var byKey = {}; list.forEach(function (g) { byKey[g.key] = g; });
+    var playedG = [], orderG = [];
+    best.keys.forEach(function (k) { var g = byKey[k]; (g.played ? playedG : orderG).push(g); });
+    var sc0 = scorePlan(tour, cfg, playedG, orderG);
+    if (sc0 && (sc0.b2bPool > 0 || sc0.repeat > 0)) polishPlan(tour, cfg, playedG, orderG, sc0);
+    out.push.apply(out, playedG.concat(orderG).map(function (g) { return g.key; }));
+  });
   return out;
 }
 
@@ -746,29 +996,29 @@ function master(tour) {
     return { r: r, i: i, d: cfg.byDay ? r.day : 0, k: cfg.stages ? r.stageRank : 0 };
   }).sort(function (a, b) { return a.d - b.d || a.k - b.k || a.i - b.i; })
     .map(function (x) { return x.r; });
-  // Courts are dealt out down the running order: each game goes to the
-  // least-used court its division is allowed on (cycling, so with no limits
-  // it is a plain round robin, ±1 per court). An admin override wins if the
-  // court is eligible for that division.
-  var cn = courtsOf(tour), cmap = (tour && tour.courtMap) || {}, load = cn.map(function () { return 0; }), ptr = 0;
-  rows.forEach(function (r, i) {
-    r.court = i + 1;
-    var ok = evCourts(tour, r.ev), ov = cmap[r.key], manual = ov != null && ok.indexOf(+ov) >= 0, idx = -1;
-    if (manual) idx = +ov;
-    else if (cn.length) {
-      var best = -1;
-      for (var s = 0; s < cn.length; s++) {
-        var c2 = (ptr + s) % cn.length;
-        if (ok.indexOf(c2) >= 0 && (best < 0 || load[c2] < load[best])) best = c2;
-      }
-      idx = best;
-    }
-    if (idx >= 0) { load[idx]++; ptr = (idx + 1) % cn.length; }
-    r.courtsOk = ok;
-    r.courtIdx = idx;
-    r.courtName = idx >= 0 ? cn[idx] : "";
-    r.courtManual = manual;
+  // Courts are dealt by the same simulation that builds the automatic order:
+  // down the running order, each game goes to the eligible court that frees up
+  // first (fewest games on a tie). An admin override wins if the court is
+  // eligible for that division. Each row also gets an estimated start (minutes
+  // from the day's first game) and whether a player in it plays back to back.
+  var cn = courtsOf(tour), sim = new Sim(tour, cfg), byDay = {};
+  var items = rows.map(function (r, i) {
+    var g = planItem(tour, r.ev, r.m, 0, 0, dIdx, cfg);
+    g.idx = i; g.row = r; (byDay[g.day] = byDay[g.day] || []).push(g);
+    return g;
   });
+  Object.keys(byDay).map(Number).sort(function (x, y) { return x - y; }).forEach(function (day) {
+    sim.startDay(day, byDay[day]);
+    byDay[day].forEach(function (g) {
+      var r = g.row, pl = sim.place(g);
+      r.courtsOk = cn.length ? evCourts(tour, r.ev) : [];
+      r.courtIdx = pl.idx;
+      r.courtName = pl.idx >= 0 ? cn[pl.idx] : "";
+      r.courtManual = pl.manual;
+      r.estStart = pl.start; r.estEnd = pl.end; r.backToBack = pl.b2b;
+    });
+  });
+  rows.forEach(function (r, i) { r.court = i + 1; });
   return rows;
 }
 
@@ -777,5 +1027,5 @@ window.TModel = {
   DEFAULT_TYPES: DEFAULT_TYPES,
   isSingles: isSingles, fmt: fmt, fmtLabel: fmtLabel, assignPools: assignPools, poolsOf: poolsOf,
   build: build, gameIds: gameIds, standings: standings, mixPlan: mixPlan, mixGenerate: mixGenerate,
-  autoOrder: autoOrder, orderKeys: orderKeys, master: master, courtsOf: courtsOf, seqOf: seqOf, evCourts: evCourts, seeds: seeds
+  autoOrder: autoOrder, orderKeys: orderKeys, master: master, estMin: estMin, courtsOf: courtsOf, seqOf: seqOf, evCourts: evCourts, seeds: seeds
 };

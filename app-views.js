@@ -265,7 +265,7 @@ function viewForm() {
       seqBtn("seqMode", "alternate", "Alternate divisions") + seqBtn("seqMode", "block", "One division at a time") + '</div>' +
       '<div class="fnote">' + (f.seqMode === "block"
         ? 'Every game of the first division, then every game of the next.'
-        : 'One game from division 1, then 2, then 3, then back to 1. A division with no games left is skipped.') + '</div></div>';
+        : 'Planned on your courts: nobody plays two games in a row when it can be avoided, each court switches between divisions, and courts are kept busy so the day ends as early as possible.') + '</div></div>';
     h += '<div class="fsec"><label>Game order · division priority</label><div class="pools">' +
       seqBtn("seqDivOrder", "setup", "As listed in setup") + seqBtn("seqDivOrder", "time", "By start time") + '</div></div>';
     h += '<div class="fsec"><label>Game order · dates</label><div class="pools">' +
@@ -794,6 +794,15 @@ function tabSched(t, cur, v) {
     '<button class="qapply" data-act="schedqapply">Apply</button>' +
     (q ? '<button class="qreset" data-act="schedqreset">Reset</button>' : '') + '</div>';
   h += '<button class="fbtn ghost wide" data-act="autosort">Rebuild automatic order</button>';
+  // Estimate from the planner's simulation (typical game lengths per format).
+  var estEnd = 0, b2b = 0;
+  full.forEach(function (r) { if (r.estEnd > estEnd) estEnd = r.estEnd; if (r.backToBack && r.stageRank === 0 && r.m.status !== "done") b2b++; });
+  if (full.length) {
+    var hrs = Math.floor(estEnd / 60), mins = Math.round(estEnd % 60);
+    h += '<div class="fnote">Estimated playing time' + (TModel.seqOf(t).byDay && Object.keys(full.reduce(function (o, r) { o[r.day] = 1; return o; }, {})).length > 1 ? ' (longest day)' : '') + ': about ' +
+      (hrs ? hrs + ' h ' : '') + mins + ' min, using typical game lengths. ' +
+      (b2b ? b2b + ' pool game' + (b2b === 1 ? '' : 's') + ' still back to back.' : 'No pool games back to back.') + '</div>';
+  }
   h += '<button class="fbtn ghost wide" data-act="openprint">⎙ Printable score sheets</button>';
   var findTeam = function (evTeams, name) { return (evTeams || []).filter(function (x) { return x.name === name; })[0]; };
   list.forEach(function (r) {

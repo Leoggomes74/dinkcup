@@ -699,9 +699,13 @@ document.addEventListener("click", function (e) {
   if (act === "autosort") {
     var ta = tour(); if (!ta) return;
     return needPin(function () {
-      var keys = TModel.autoOrder(ta);
-      ta.order = keys; cacheDb(); render();
-      post({ action: "setOrder", tournamentId: ta.id, order: keys }, "Court order rebuilt");
+      // Planning can take a moment on a big day: show that first, then plan.
+      toast("Planning the court order\u2026", 4000);
+      setTimeout(function () {
+        var keys = TModel.autoOrder(ta);
+        ta.order = keys; cacheDb(); render();
+        post({ action: "setOrder", tournamentId: ta.id, order: keys }, "Court order rebuilt");
+      }, 30);
     });
   }
   if (act === "mixgen" || act === "mixgo") {

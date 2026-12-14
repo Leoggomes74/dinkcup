@@ -81,10 +81,26 @@ tournament.
 ## Court order
 
 All events share the same courts, so the **Order** tab shows one running order
-for the entire tournament. The automatic order interleaves pool matches round by
-round across every event, then runs all semifinals, all third-place matches and
-all finals. Use ▲▼ to move any match (passcode required) — the manual sequence
+for the entire tournament. The automatic order is planned on your courts: it
+estimates each game's length from its format (about 13 min to 11, 19 min to 15,
+35 min best of 3), respects each division's courts and start time, and fills
+each court as it frees up so that, in this balance:
+
+- nobody plays two games in a row (players are matched by name, so someone in
+  two divisions counts once),
+- each court switches to a different division when another one can use it,
+- the day ends as early as possible.
+
+A back-to-back game is only accepted when avoiding it would make the day more
+than about 10 minutes longer. Pool play still finishes before the semifinals,
+third place and finals (unless setup says otherwise), and games already played
+stay at the top when you rebuild mid-event. "One division at a time" works as
+before. Under the button, the Order tab shows the estimated playing time and how
+many pool games are still back to back.
+
+Use ▲▼ to move any match (passcode required) — the manual sequence
 is saved per tournament and survives edits; new matches append to the end.
+Courts follow the order: each game goes to the allowed court that frees up first.
 **Rebuild automatic order** resets it. Tapping a row opens that match's score
 sheet.
 
