@@ -12,7 +12,7 @@
 // SCORE_PASSCODE gates every write except the open ones (note, register,
 // waitlist, signWaiver). It has no default: unset, organizer changes are off.
 // 4 to 8 digits: the page's keypad takes up to 8.
-// Each tournament may set its own 4-digit results passcode (scorePin) that
+// Each tournament may set its own 4-12 digit results passcode (scorePin) that
 // may only do score / clearScore on that tournament. It is never returned
 // to non-organizers.
 
@@ -326,7 +326,7 @@ function sanitizeTournament(body, existing) {
     zip: clean(body.zip, 10),
     phone: clean(body.phone, 30),
     email: clean(body.email, 80),
-    scorePin: (() => { const p = String(body.scorePin == null ? (existing ? existing.scorePin || "" : "") : body.scorePin).trim(); return /^\d{4}$/.test(p) && p !== String(PIN) ? p : ""; })(),
+    scorePin: (() => { const p = String(body.scorePin == null ? (existing ? existing.scorePin || "" : "") : body.scorePin).trim(); return /^\d{4,12}$/.test(p) && p !== String(PIN) ? p : ""; })(),
     events: events.length ? events : prev,
     requireTeamName,
     waiverOn: body.waiverOn !== false,
@@ -440,7 +440,7 @@ async function handlePost(req, res, body, attempt) {
     const SCORE_ONLY = new Set(["score", "clearScore"]);      // actions a tournament's results passcode may do
     const pin = String(body.pin || "").slice(0, 16);
     const { db } = await readDb();
-    const tourPin = (() => { const x = (db.tournaments || []).find(y => y.id === body.tournamentId); return x && /^\d{4}$/.test(x.scorePin || "") ? x.scorePin : ""; })();
+    const tourPin = (() => { const x = (db.tournaments || []).find(y => y.id === body.tournamentId); return x && /^\d{4,12}$/.test(x.scorePin || "") ? x.scorePin : ""; })();
     const g = await judgePin(req, pin, body.tournamentId, tourPin);
     if (g.limited) return res.status(429).json(TOO_MANY);
     const isAdmin = g.isAdmin;
