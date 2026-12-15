@@ -608,7 +608,7 @@ function viewHelp() {
   var h = '<div class="hd noprint"><button class="back" data-act="backhelp">‹</button>' +
     '<div class="hdmain"><h1>How to use this app</h1><div class="sub">Players, scorekeepers and organizers</div></div></div>';
   var sec = function (title, body) { return '<div class="lbl rule">' + esc(title) + '</div><div class="hlpbox">' + body + '</div>'; };
-  h += '<div class="hlpbox intro">Everything works from your phone \u2014 no login, no app to install. Players need no passcode. Scorekeepers use the tournament\u2019s <b>results passcode</b>; everything else needs the <b>organizer passcode</b>.</div>';
+  h += '<div class="hlpbox intro">Everything works from your phone \u2014 no login, no app to install. Players need no passcode. Scorekeepers use the tournament\u2019s <b>results passcode</b>; everything else needs the <b>organizer passcode</b>. Both are 4 to 12 digits: type the code on the keypad and tap <b>Enter</b>.</div>';
   h += sec("Finding your tournament", '<p>The home screen lists every open tournament. Tap one to open it. Past tournaments are under <b>Archived</b>, newest first.</p>' +
     '<p>Each tournament can have its own <b>theme</b>, so its pages may look different (holiday colors, snow in the header…). The home screen always uses the standard look.</p>' +
     '<p>If a tournament has more than one division (e.g. Men’s Doubles and Mixed), the chips at the top switch between them. Most tabs can also show <b>All divisions</b> at once.</p>');
@@ -637,25 +637,34 @@ function viewHelp() {
     '<li><b>Teams</b> — every entry and its players, waiver status, registration and waitlist.</li>' +
     '<li><b>Recap</b> — podium, the numbers and the final standings.</li>' +
     '<li><b>Say</b> — leave a comment for everyone at the event. No passcode needed. The tournament director is emailed a copy.</li>' +
-    '<li><b>Info</b> — date and time, venue address (tap it for Google Maps), contact phone and email (tap to call or write), and entry fee.</li></ul>' +
+    '<li><b>Info</b> — date and time, the tournament director, venue address (tap it for Google Maps), contact phone and email (tap to call or write), and entry fee.</li></ul>' +
     '<p>Formats only show the tabs they use. Pool play without a knockout has no Bracket, and single elimination has no Groups.</p>');
   h += sec("Order of play and courts", '<p>Games don’t start at fixed times — they run in the order shown on the Order tab as courts free up. Watch <b>Up next</b> on the Now tab, or your own <b>Me</b> tab, so you’re ready when your court opens.</p>' +
-    '<p>How the order is built is set per tournament by the organizer. By default the divisions <b>alternate game by game</b> (one game from division 1, then 2, then 3, back to 1), the sequence <b>restarts on each date</b>, and all group play comes before semifinals, third place and finals.</p>' +
-    '<p>Each game is given a court automatically, keeping games per court even. A division may be limited to certain courts — its games only ever go to those courts.</p>');
-  h += sec("Entering results (scorekeepers)", '<p>Tap a game and enter the scores. When asked, enter the tournament’s <b>results passcode</b> and tap <b>Enter</b>, which the organizer gives you. It works for this tournament only, and your phone remembers it until you close the browser.</p>' +
+    '<p>The automatic order is <b>planned on the courts</b>. It estimates how long each game takes from its scoring (about 13 minutes to 11, 19 minutes to 15, 35 minutes best of 3) and fills each court as it frees up, aiming to:</p><ul class="hlplist">' +
+    '<li><b>Give everyone a rest</b> — at least one game off between your games. Someone playing in two divisions counts as one person.</li>' +
+    '<li><b>Mix the divisions</b> — each court switches to a different division when another one can use it.</li>' +
+    '<li><b>Finish early</b> — courts are kept busy so the day ends as soon as possible.</li></ul>' +
+    '<p>When these clash, a back-to-back game is only accepted if avoiding it would make the day more than about 10 minutes longer. By default all group play comes before semifinals, third place and finals, the order <b>restarts on each date</b>, and a division with a later start time isn\u2019t scheduled before it. The organizer can instead run <b>one division at a time</b>.</p>' +
+    '<p>Each game goes to the court that frees up first among the courts its division may use. A division limited to certain courts only ever plays on those. Times are estimates: games start as courts actually free up.</p>');
+  h += sec("Entering results (scorekeepers)", '<p>Tap a game and enter the scores. When asked, type the tournament’s <b>results passcode</b> (the organizer gives it to you) and tap <b>Enter</b>. It works for this tournament only, and your phone remembers it until you close the browser.</p>' +
     '<p>To fix a score, open the game again, change it and save. To undo a game, clear both scores. The results passcode can’t change setup, registration, the draw, waivers, courts or the order of play.</p>');
+  h += sec("Passcodes", '<ul class="hlplist">' +
+    '<li><b>Typing it</b> — passcodes are 4 to 12 digits. A dot appears for each digit; tap <b>Enter</b> when done. On a computer you can type the digits and press Enter. <b>Delete</b> removes the last digit; <b>CLOSE</b> cancels.</li>' +
+    '<li><b>Organizer passcode</b> — unlocks everything. It is kept on the server (the site\u2019s Vercel settings), never in the page, so only the site owner can change it. Don\u2019t give it to scorekeepers.</li>' +
+    '<li><b>Results passcode</b> — set per tournament in setup. It only enters and clears scores for that tournament.</li>' +
+    '<li><b>Too many wrong tries</b> — after 10 wrong passcodes, that phone has to wait 15 minutes (<b>Too many wrong passcodes</b>). After 50 wrong tries in an hour, a tournament\u2019s results passcode pauses for everyone; the organizer passcode keeps working.</li></ul>');
   h += sec("Organizers · tournament setup", '<p>The organizer passcode unlocks everything. Setup is split into tabs; one <b>Save</b> button saves them all, <b>Entries →</b> opens the entry list, and the <b>‹</b> arrow leaves (it asks first if you have unsaved changes).</p><ul class="hlplist">' +
-    '<li><b>General</b> — name, director, start and end dates and times, results passcode (4 to 12 digits, different from the organizer passcode; leave blank so only you can enter scores) and <b>theme</b>. Also <b>Manage event types</b>, <b>Manage directors</b> and <b>Manage themes</b>.</li>' +
+    '<li><b>General</b> — name, director, start and end dates and times, results passcode (4 to 12 digits, different from the organizer passcode; leave blank so only you can enter scores) and <b>theme</b>. Also <b>Manage event types</b>, <b>Manage directors</b> and <b>Manage themes</b>. (The organizer passcode isn\u2019t set here — see <b>Passcodes</b>.)</li>' +
     '<li><b>Venue &amp; contact</b> — address, city, state, zip, contact phone and email.</li>' +
     '<li><b>Registration</b> — registration on/off, entry fee, whether a team name is required, and the player waiver. A standard pickleball waiver is pre-filled; edit it and have it reviewed for your state. <b>Restore standard text</b> brings back the default.</li>' +
-    '<li><b>Courts &amp; order</b> — number of courts and their names, and the <b>game order</b>: alternate divisions or one division at a time; division priority as listed or by start time; restart on each date or one sequence; stages together or each division at its own pace. Changing these rebuilds the running order when you save. Here you can also <b>Regenerate game numbers</b> from the running order.</li>' +
+    '<li><b>Courts &amp; order</b> — number of courts and their names, and the <b>game order</b>: <b>alternate divisions</b> (planned on the courts, as described in <b>Order of play and courts</b>) or one division at a time; division priority as listed or by start time; restart on each date or one sequence; stages together or each division at its own pace. Changing these rebuilds the running order when you save. Here you can also <b>Regenerate game numbers</b> from the running order.</li>' +
     '<li><b>Divisions</b> — add divisions, pick each one’s event type (or <b>+ Add event type</b>), format, scoring, date and time, size, and the <b>courts it may use</b> (all courts, or any mix; courts can be shared between divisions).</li></ul>');
   h += sec("Organizers · master lists", '<ul class="hlplist">' +
     '<li><b>Tournament directors</b> — first name, last name and email. Pick one in setup or tap <b>+ Add a new tournament director</b> without leaving setup. A director assigned to a tournament can’t be deleted.</li>' +
     '<li><b>Event types</b> — the division names you reuse (e.g. Mixed Doubles 3.5+), singles or doubles.</li>' +
     '<li><b>Themes</b> — the colors of a tournament’s pages. <b>Classic</b> is the built-in default and every new tournament starts with it. Tap <b>+ New theme</b>, start from a preset (Holidays, Winter, Spring, Summer, Halloween, Stars &amp; stripes) or pick your own header, main, accent and background colors, and add a header pattern (snow, candy cane, confetti, stars). The page previews it live. A theme used by a tournament can’t be deleted.</li></ul>');
   h += sec("Organizers · during the event", '<ul class="hlplist">' +
-    '<li><b>Running order</b> — on the Order tab, move a game up or down (it stays within its day and stage), or tap <b>Rebuild automatic order</b>.</li>' +
+    '<li><b>Running order</b> — on the Order tab, move a game up or down (it stays within its day and stage), or tap <b>Rebuild automatic order</b> to plan it again; games already played or on court stay at the top. Under the button you\u2019ll see the <b>estimated playing time</b> and how many pool games are still back to back, which also updates after a manual move.</li>' +
     '<li><b>Courts</b> — tap a game’s court chip to pick another court or go back to automatic. Courts not assigned to that division are greyed out.</li>' +
     '<li><b>Printable score sheets</b> — from the Order tab.</li>' +
     '<li><b>Waiver records</b> — from the ⋯ menu or the Teams tab. See who hasn’t signed, every signature with contact and emergency details, and the date and time. Mark <b>Paper</b> for a paper waiver signed at the desk, or <b>Reset</b> to let a player sign again. <b>Copy link</b>, <b>Download CSV</b> or <b>Print</b>.</li>' +
@@ -664,6 +673,13 @@ function viewHelp() {
     '<li><b>Manage</b> — edit entries and groups, move people off the waitlist, override who qualifies, and share invitations.</li>' +
     '<li><b>Tournament menu (⋯)</b> — edit setup, duplicate, set as default, lock/unlock, archive or delete.</li></ul>' +
     '<p>A <b>Sync</b> or <b>Retry</b> badge at the top means changes are saving or the connection dropped. No badge means you’re up to date.</p>');
+  h += sec("Organizers · limits, privacy and backups", '<ul class="hlplist">' +
+    '<li><b>Forms anyone can use</b> are limited per phone or network, per 10 minutes: 8 registrations or waitlist entries, 6 comments and 30 waiver signatures. Past that, players see <b>Too many requests from this device</b> and wait a few minutes. Players on the same Wi-Fi count as one, so at a busy check-in desk, enter registrations yourself with the organizer passcode — organizers are never limited.</li>' +
+    '<li><b>Comment emails</b> — the director gets at most 30 comment emails an hour; every comment still appears on the Say tab.</li>' +
+    '<li><b>Private details</b> — players\u2019 contact and emergency details, results passcodes and directors\u2019 email addresses are only shown to the organizer.</li>' +
+    '<li><b>Nothing is lost when two people save at once</b> — the second save waits its turn. On a very busy moment you may see <b>Busy \u2014 please try again</b>.</li>' +
+    '<li><b>Backups</b> — one copy of all tournaments is kept each day for 30 days. The site owner can restore one (steps in the project README).</li>' +
+    '<li><b>Preview links</b> — test copies of the site from Vercel show the live tournaments but can\u2019t save anything.</li></ul>');
   h += '<div class="pad"></div>';
   return h;
 }
