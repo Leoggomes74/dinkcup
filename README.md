@@ -144,14 +144,14 @@ contains it; it asks the server whether a code is right. There is no default —
 until `SCORE_PASSCODE` is set, nobody can make organizer changes.
 
 1. Open your project on **vercel.com** → **Settings** → **Environment Variables**.
-2. Key: `SCORE_PASSCODE`  Value: **4 to 8 digits** (6 or more is safer). The
-   keypad takes up to 8; type the code, then tap **Enter**.
+2. Key: `SCORE_PASSCODE`  Value: **4 to 12 digits** (6 or more is safer).
+   Type the code on the keypad, then tap **Enter**.
    Don't reuse an old code, and don't put it in any file in this repo.
 3. Tick **Production** → **Save**.
 4. **Deployments** tab → **⋯** on the newest deployment → **Redeploy**.
    Environment variables only take effect on a new deployment.
 
-Each tournament can also have its own 4-digit **results passcode** (set in
+Each tournament can also have its own **results passcode**, 4 to 12 digits (set in
 tournament setup) that only enters and clears scores for that tournament.
 Scorekeepers type it, then tap **Enter**. It must differ from the organizer
 passcode.

@@ -175,9 +175,9 @@ function grantPin(role) {
   else if (then) then();
 }
 function pinBad() { S.bad = true; S.pinChecking = false; render(); }
-// Passcodes are 4 to 8 digits. Nothing is checked until Enter, so the
-// organizer passcode can be longer than a tournament's 4-digit results passcode.
-var PIN_MIN = 4, PIN_MAX = 8;
+// Organizer and results passcodes are 4 to 12 digits. Nothing is checked until
+// Enter, so codes of any length in that range work.
+var PIN_MIN = 4, PIN_MAX = 12;
 function pinKey(k) {
   if (S.pinChecking) return;
   if (S.bad) { S.pin = ""; S.bad = false; }
@@ -359,7 +359,7 @@ function dirInvalid(d) {
 }
 function formValid(f) {
   var sp = String(f.scorePin || "").trim();
-  if (sp && !/^\d{4}$/.test(sp)) return "Results passcode must be exactly 4 digits.";
+  if (sp && !/^\d{4,12}$/.test(sp)) return "Results passcode must be 4 to 12 digits.";
   if (!String(f.name).trim()) return "Give the tournament a name.";
   if (f.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(f.email).trim())) return "Contact email doesn't look right.";
   if (f.endDate && f.date && (f.endDate + "T" + (f.endTime || "23:59")) < (f.date + "T" + (f.time || "00:00"))) return "The end date and time must be after the start.";

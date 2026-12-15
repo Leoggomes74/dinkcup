@@ -216,7 +216,7 @@ function viewForm() {
       '<div><label>Start time</label><input type="time" data-field="time" value="' + esc(f.time) + '"></div></div>';
     h += '<div class="fsec two"><div><label>End date</label><input type="date" data-field="endDate" value="' + esc(f.endDate) + '" min="' + esc(f.date) + '"></div>' +
       '<div><label>End time</label><input type="time" data-field="endTime" value="' + esc(f.endTime) + '"></div></div>';
-    h += '<div class="fsec"><label>Results passcode</label><input type="text" inputmode="numeric" pattern="[0-9]*" data-field="scorePin" value="' + esc(f.scorePin || '') + '" maxlength="4" placeholder="4 digits, e.g. 2610">' +
+    h += '<div class="fsec"><label>Results passcode</label><input type="text" inputmode="numeric" pattern="[0-9]*" data-field="scorePin" value="' + esc(f.scorePin || '') + '" maxlength="12" placeholder="4 to 12 digits, e.g. 261047">' +
       '<div class="fnote">Give this to scorekeepers. It only enters and clears game results for this tournament \u2014 no setup, registration or other changes. Leave blank to allow only the organizer passcode.</div></div>';
     h += themeField(f);
     h += '<div class="facts" style="margin:4px 0 0;grid-template-columns:1fr 1fr;display:grid"><button type="button" class="fbtn ghost" data-act="opentypes">⚙ Manage event types</button><button type="button" class="fbtn ghost" data-act="opendirs">👤 Manage directors</button><button type="button" class="fbtn ghost" data-act="openthemes" style="grid-column:1/-1">🎨 Manage themes</button></div>';
@@ -642,10 +642,10 @@ function viewHelp() {
   h += sec("Order of play and courts", '<p>Games don’t start at fixed times — they run in the order shown on the Order tab as courts free up. Watch <b>Up next</b> on the Now tab, or your own <b>Me</b> tab, so you’re ready when your court opens.</p>' +
     '<p>How the order is built is set per tournament by the organizer. By default the divisions <b>alternate game by game</b> (one game from division 1, then 2, then 3, back to 1), the sequence <b>restarts on each date</b>, and all group play comes before semifinals, third place and finals.</p>' +
     '<p>Each game is given a court automatically, keeping games per court even. A division may be limited to certain courts — its games only ever go to those courts.</p>');
-  h += sec("Entering results (scorekeepers)", '<p>Tap a game and enter the scores. When asked, enter the tournament’s 4-digit <b>results passcode</b>, which the organizer gives you. It works for this tournament only, and your phone remembers it until you close the browser.</p>' +
+  h += sec("Entering results (scorekeepers)", '<p>Tap a game and enter the scores. When asked, enter the tournament’s <b>results passcode</b> and tap <b>Enter</b>, which the organizer gives you. It works for this tournament only, and your phone remembers it until you close the browser.</p>' +
     '<p>To fix a score, open the game again, change it and save. To undo a game, clear both scores. The results passcode can’t change setup, registration, the draw, waivers, courts or the order of play.</p>');
   h += sec("Organizers · tournament setup", '<p>The organizer passcode unlocks everything. Setup is split into tabs; one <b>Save</b> button saves them all, <b>Entries →</b> opens the entry list, and the <b>‹</b> arrow leaves (it asks first if you have unsaved changes).</p><ul class="hlplist">' +
-    '<li><b>General</b> — name, director, start and end dates and times, results passcode (4 digits, different from the organizer passcode; leave blank so only you can enter scores) and <b>theme</b>. Also <b>Manage event types</b>, <b>Manage directors</b> and <b>Manage themes</b>.</li>' +
+    '<li><b>General</b> — name, director, start and end dates and times, results passcode (4 to 12 digits, different from the organizer passcode; leave blank so only you can enter scores) and <b>theme</b>. Also <b>Manage event types</b>, <b>Manage directors</b> and <b>Manage themes</b>.</li>' +
     '<li><b>Venue &amp; contact</b> — address, city, state, zip, contact phone and email.</li>' +
     '<li><b>Registration</b> — registration on/off, entry fee, whether a team name is required, and the player waiver. A standard pickleball waiver is pre-filled; edit it and have it reviewed for your state. <b>Restore standard text</b> brings back the default.</li>' +
     '<li><b>Courts &amp; order</b> — number of courts and their names, and the <b>game order</b>: alternate divisions or one division at a time; division priority as listed or by start time; restart on each date or one sequence; stages together or each division at its own pace. Changing these rebuilds the running order when you save. Here you can also <b>Regenerate game numbers</b> from the running order.</li>' +
@@ -1620,9 +1620,11 @@ function gate() {
   return '<div class="back2" data-act="gateclose" data-back="1"><div class="sheet gate">' +
     '<div class="h"><b>' + (S.gateScore ? 'Passcode' : 'Organizer passcode') + '</b><button data-act="gateclose">CLOSE</button></div>' +
     '<div class="msg">' + (S.pinChecking ? 'Checking\u2026' : S.gateScore ? 'Enter the organizer passcode or this tournament\u2019s results passcode, then tap Enter.' : 'Organizer passcode required, then tap Enter. A results passcode only enters game results.') + '</div>' +
-    '<div class="dots">' + Array.apply(null, Array(Math.max(PIN_MIN, S.pin.length))).map(function (_, i) {
-      return '<i class="' + (S.bad ? "bad" : (S.pin.length > i ? "on" : "")) + '"></i>';
-    }).join('') + '</div>' +
+    // One dot per digit typed, so any length from PIN_MIN to PIN_MAX fits.
+    '<div class="dots' + (S.pin.length ? '' : ' empty') + '" aria-live="polite" aria-label="' + S.pin.length + ' digits entered">' +
+      (S.pin.length
+        ? Array.apply(null, Array(S.pin.length)).map(function () { return '<i class="' + (S.bad ? "bad" : "on") + '"></i>'; }).join('')
+        : '<span>' + PIN_MIN + ' to ' + PIN_MAX + ' digits</span>') + '</div>' +
     '<div class="keys">' + [1, 2, 3, 4, 5, 6, 7, 8, 9].map(function (n) {
       return '<button data-act="pin" data-val="' + n + '">' + n + '</button>';
     }).join('') +

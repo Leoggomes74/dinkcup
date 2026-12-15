@@ -301,4 +301,5 @@ body.dragon{cursor:grabbing;user-select:none;-webkit-user-select:none}
 .keys button.ok{background:var(--green);color:#fff}
 .keys button.ok:hover{background:var(--green2,#245536)}
 .keys button.ok:disabled{opacity:.45;cursor:default}
-.dots{flex-wrap:wrap}
+.dots{flex-wrap:wrap;min-height:48px;align-items:center}
+.dots.empty span{font-size:13px;font-weight:600;color:var(--n7)}
