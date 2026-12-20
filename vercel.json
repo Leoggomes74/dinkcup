@@ -1,5 +1,29 @@
 {
   "trailingSlash": false,
+  "redirects": [
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "host",
+          "value": "hillsofminneolapickleball\\.vercel\\.app"
+        }
+      ],
+      "destination": "https://dinkcup.com/hills-of-minneola",
+      "permanent": false
+    },
+    {
+      "source": "/:path((?!api/).+)",
+      "has": [
+        {
+          "type": "host",
+          "value": "hillsofminneolapickleball\\.vercel\\.app"
+        }
+      ],
+      "destination": "https://dinkcup.com/:path",
+      "permanent": false
+    }
+  ],
   "headers": [
     {
       "source": "/(.*)",
