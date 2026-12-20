@@ -1,4 +1,17 @@
-// Vercel serverless function — multi-tournament / multi-event store.
+// Vercel serverless function — multi-tournament / multi-event store,
+// optionally split into organizations (DinkCup).
+//
+// Without ?org=<slug> a request uses the original single store (hom:db) and
+// SCORE_PASSCODE, exactly as before organizations existed. With ?org=<slug>
+// it uses that organization's own store (org:<slug>:db), its own hashed
+// organizer passcode, its own limits, backups and email cap. The DinkCup
+// administrator passcode (DINKCUP_ADMIN_PASSCODE) opens every organization.
+//
+// GET  /api/data?orgs=1                   -> { orgs: [listed organizations] }
+// GET  /api/data[?org=<slug>]             -> { t, db, org? }
+// POST /api/data[?org=<slug>] { action, pin, ... } -> { t, db }
+// POST /api/data { action: "org…", pin: <administrator passcode>, ... }
+//   orgCheck, orgList, orgCreate, orgUpdate, orgSetPasscode, orgCopyLegacy
 //
 // GET  /api/data                          -> { t, db }
 // POST /api/data { action, pin, ... }     -> { t, db }
@@ -11,10 +24,12 @@
 // Storage: Vercel KV / Upstash Redis REST API.
 // SCORE_PASSCODE gates every write except the open ones (note, register,
 // waitlist, signWaiver). It has no default: unset, organizer changes are off.
-// 4 to 8 digits: the page's keypad takes up to 8.
+// 4 to 12 digits, typed on the page's keypad.
 // Each tournament may set its own 4-12 digit results passcode (scorePin) that
 // may only do score / clearScore on that tournament. It is never returned
 // to non-organizers.
+
+import crypto from "node:crypto";
 
 const URL_ = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
 const TOKEN = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
@@ -29,6 +44,18 @@ const READ_ONLY_MSG = "This is a preview copy of the site \u2014 it can't save. 
 const DB_KEY = "hom:db";
 const STAMP_KEY = "hom:updated";
 const LEGACY_KEY = "hom2026:results";
+// DinkCup organizations
+const ADMIN_PIN = String(process.env.DINKCUP_ADMIN_PASSCODE || "").trim();
+const ORGS_KEY = "dc:orgs", ORGS_STAMP = "dc:orgs:updated";
+// Set when the original store has been copied into an organization: from then on the
+// original only answers with where it moved, and refuses changes, so a page left open
+// on the old site can't keep saving into data nobody sees any more.
+// To undo (roll back to the original site): DEL hom:moved in the Upstash console.
+const MOVED_KEY = "hom:moved";
+const SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
+const RESERVED_SLUGS = new Set(["admin", "api", "app", "assets", "static", "public", "help", "about", "login", "logout", "signup", "new",
+  "index", "favicon", "icon", "manifest", "robots", "sitemap", "www", "dinkcup", "org", "orgs", "settings", "support"]);
+const PASS_RE = /^\d{4,12}$/;
 // Email on new Say comments (optional). Two ways to send — no domain needed for Gmail:
 //   GMAIL_USER + GMAIL_APP_PASSWORD — send from a Gmail account (app password, not your normal password)
 //   RESEND_API_KEY + MAIL_FROM      — send via resend.com (needs a verified domain)
@@ -42,10 +69,10 @@ const APP_URL = process.env.APP_URL || "";
 const escH = s => String(s || "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 // At most this many comment emails per hour in total, so comment spam can't flood the inbox.
 const MAIL_PER_HOUR = 30;
-async function mailDirector(db, tour, note) {
+async function mailDirector(space, db, tour, note) {
   if (!GMAIL_USER && !RESEND_KEY) return;
   try {
-    const key = "hom:mail:" + new Date().toISOString().slice(0, 13);
+    const key = space.keyPrefix + "mail:" + new Date().toISOString().slice(0, 13);
     const n = Number(await kv(["INCR", key]));
     if (n === 1) await kv(["EXPIRE", key, 2 * 60 * 60]);
     if (n > MAIL_PER_HOUR) return;
@@ -55,13 +82,14 @@ async function mailDirector(db, tour, note) {
   const divName = nType ? nType.name : "";
   const d = (db.directors || []).find(x => x.id === tour.directorId);
   if (!d || !d.email) return;
+  const link = APP_URL ? APP_URL.replace(/\/+$/, "") + (space.org ? "/" + space.org : "") : "";
   const html = '<div style="font-family:system-ui,sans-serif;font-size:15px;color:#123524">' +
     '<p style="margin:0 0 6px;color:#5b6b60">New comment on <b>' + escH(tour.name) + '</b>' + (divName ? ' \u00b7 ' + escH(divName) : '') + '</p>' +
     '<p style="margin:0 0 4px"><b>' + escH(note.who) + '</b></p>' +
     '<p style="margin:0 0 16px;white-space:pre-wrap">' + escH(note.text) + '</p>' +
-    (APP_URL ? '<p style="margin:0"><a href="' + escH(APP_URL) + '" style="color:#2f6b45">Open the tournament app</a></p>' : '') + '</div>';
-  const subject = "New comment \u2014 " + tour.name + " (from " + note.who + ")";
-  const text = tour.name + "\n\n" + note.who + ":\n" + note.text + (APP_URL ? "\n\n" + APP_URL : "");
+    (link ? '<p style="margin:0"><a href="' + escH(link) + '" style="color:#2f6b45">Open the tournament app</a></p>' : '') + '</div>';
+  const subject = (space.org ? "[" + space.name + "] " : "") + "New comment \u2014 " + tour.name + " (from " + note.who + ")";
+  const text = tour.name + "\n\n" + note.who + ":\n" + note.text + (link ? "\n\n" + link : "");
   try {
     if (GMAIL_USER && GMAIL_PASS) {
       const nodemailer = (await import("nodemailer")).default;
@@ -199,32 +227,45 @@ function upgrade(db) {
   return db;
 }
 
-// Each db object read from KV remembers the save stamp it was read at; writeDb
-// only saves if nobody else has saved since (compare-and-set), else it throws
-// a conflict and the request is replayed on fresh data.
+// ---- spaces: the original store, or one organization's store ----------------
+// Every key a request touches comes from its space, so organizations never
+// share data, save stamps, backups, limits or email caps. The original store's
+// keys are exactly the ones used before organizations existed.
+function legacySpace() {
+  return { org: null, name: "", dbKey: DB_KEY, stampKey: STAMP_KEY, backupPrefix: "hom:backup:", keyPrefix: "hom:", rec: null };
+}
+function orgSpace(rec) {
+  const p = "org:" + rec.slug + ":";
+  return { org: rec.slug, name: rec.name, dbKey: p + "db", stampKey: p + "updated", backupPrefix: p + "backup:", keyPrefix: p, rec };
+}
+const freshOrgDb = () => ({ v: 3, tournaments: [], eventTypes: DEFAULT_TYPES.map(t => ({ ...t })), directors: [], themes: [], defaultId: null });
+
+// Each record read from KV remembers where it came from and the save stamp it
+// was read at; writeRecord only saves if nobody else has saved since
+// (compare-and-set), else it throws a conflict and the request is replayed.
 const BASE = new WeakMap();
 class SaveConflict extends Error { constructor() { super("save conflict"); this.conflict = true; } }
 
-async function readDb() {
+async function readDb(space) {
+  space = space || legacySpace();
   // One MGET so the data and its stamp are read at the same instant.
-  const [raw, stamp] = (await kv(["MGET", DB_KEY, STAMP_KEY])) || [null, null];
+  const [raw, stamp] = (await kv(["MGET", space.dbKey, space.stampKey])) || [null, null];
   if (raw == null) {
     // Nothing stored. Only seed a brand-new store: if a save stamp exists, data was
     // there before and has gone missing — refuse rather than overwrite with a seed.
     if (stamp != null) throw new Error("stored data is missing; not reseeding (restore a backup)");
-    const legacy = await kv(["GET", LEGACY_KEY]);
-    const db = migrate(legacy);
-    BASE.set(db, null);
+    const db = space.org ? freshOrgDb() : migrate(await kv(["GET", LEGACY_KEY]));
+    BASE.set(db, { space, stamp: null });
     await writeDb(db);
-    return { db, t: Number(BASE.get(db)) || Date.now() };
+    return { db, t: Number(BASE.get(db).stamp) || Date.now() };
   }
   let db;
   try { db = JSON.parse(raw); } catch { db = null; }
   // Unreadable or malformed data is never replaced automatically.
   if (!db || !Array.isArray(db.tournaments)) throw new Error("stored data is unreadable; not overwriting it (restore a backup)");
-  BASE.set(db, stamp);
+  BASE.set(db, { space, stamp });
   if (db.v !== 3) { upgrade(db); await writeDb(db); }
-  return { db, t: Number(BASE.get(db)) || 0 };
+  return { db, t: Number(BASE.get(db).stamp) || 0 };
 }
 
 // Hide results passcodes, waiver details and directors' emails from anyone but the organizer.
@@ -248,17 +289,70 @@ end
 redis.call('SET', KEYS[1], ARGV[2])
 redis.call('SET', KEYS[2], ARGV[3])
 return 1`;
-async function writeDb(db) {
+// Saves any record read through readDb/readOrgs back to where it came from.
+async function writeRecord(obj, dataKey, stampKey, backupPrefix) {
   if (READ_ONLY) throw new Error("read-only deployment: not saving");
-  if (!BASE.has(db)) throw new Error("writeDb: db was not read first");
-  const base = BASE.get(db);
+  if (!BASE.has(obj)) throw new Error("writeRecord: record was not read first");
+  const base = BASE.get(obj).stamp;
   const t = Math.max(Date.now(), (Number(base) || 0) + 1);
-  const backupKey = "hom:backup:" + new Date().toISOString().slice(0, 10);
-  const ok = await kv(["EVAL", SAVE_LUA, "3", DB_KEY, STAMP_KEY, backupKey, base == null ? "" : String(base), JSON.stringify(db), String(t)]);
+  const backupKey = backupPrefix + new Date().toISOString().slice(0, 10);
+  const ok = await kv(["EVAL", SAVE_LUA, "3", dataKey, stampKey, backupKey, base == null ? "" : String(base), JSON.stringify(obj), String(t)]);
   if (Number(ok) !== 1) throw new SaveConflict();
-  BASE.set(db, String(t));
+  BASE.get(obj).stamp = String(t);
   return t;
 }
+async function writeDb(db) {
+  if (!BASE.has(db)) throw new Error("writeDb: db was not read first");
+  const sp = BASE.get(db).space;
+  return writeRecord(db, sp.dbKey, sp.stampKey, sp.backupPrefix);
+}
+
+// ---- the organization list (dc:orgs) ---------------------------------------
+async function readOrgs() {
+  const [raw, stamp] = (await kv(["MGET", ORGS_KEY, ORGS_STAMP])) || [null, null];
+  let reg = null;
+  if (raw != null) { try { reg = JSON.parse(raw); } catch { reg = null; } if (!reg || !Array.isArray(reg.orgs)) throw new Error("organization list is unreadable; not overwriting it"); }
+  else if (stamp != null) throw new Error("organization list is missing; not recreating it (restore a backup)");
+  reg = reg || { v: 1, orgs: [] };
+  BASE.set(reg, { stamp });
+  return reg;
+}
+const writeOrgs = reg => writeRecord(reg, ORGS_KEY, ORGS_STAMP, "dc:orgs:backup:");
+const orgPublic = o => ({ slug: o.slug, name: o.name, city: o.city || "", state: o.state || "" });
+const orgForAdmin = o => ({ ...orgPublic(o), listed: o.listed !== false, hasPasscode: !!o.pass, created: o.created || "" });
+
+// ---- passcodes ----------------------------------------------------------------
+// Organization passcodes are stored only as a salted scrypt hash. A small
+// per-instance cache avoids re-hashing on every poll; it keys on a digest,
+// never on the passcode itself.
+function hashPass(pin) {
+  const salt = crypto.randomBytes(16);
+  return "s1$" + salt.toString("hex") + "$" + crypto.scryptSync(pin, salt, 32).toString("hex");
+}
+const passCache = new Map();
+function passMatches(stored, pin) {
+  if (!stored || !pin) return false;
+  const ck = crypto.createHash("sha256").update(stored + "\u0000" + pin).digest("hex");
+  if (passCache.has(ck)) return passCache.get(ck);
+  const parts = String(stored).split("$");
+  let ok = false;
+  if (parts.length === 3 && parts[0] === "s1") {
+    const want = Buffer.from(parts[2], "hex");
+    const got = crypto.scryptSync(pin, Buffer.from(parts[1], "hex"), want.length || 32);
+    ok = want.length === got.length && crypto.timingSafeEqual(want, got);
+  }
+  if (passCache.size > 500) passCache.clear();
+  passCache.set(ck, ok);
+  return ok;
+}
+// Constant-time comparison for passcodes kept in environment variables.
+function sameSecret(a, b) {
+  if (!a || !b) return false;
+  const x = crypto.createHash("sha256").update(String(a)).digest(), y = crypto.createHash("sha256").update(String(b)).digest();
+  return crypto.timingSafeEqual(x, y);
+}
+// Is pin this space's organizer passcode? (The administrator passcode is judged separately.)
+const isOrganizerCode = (space, pin) => space.org ? passMatches(space.rec && space.rec.pass, pin) : (!!PIN && sameSecret(pin, PIN));
 
 const clampScore = n => Math.max(0, Math.min(99, parseInt(n, 10) || 0));
 const clean = (s, max) => String(s == null ? "" : s).slice(0, max).trim();
@@ -305,7 +399,7 @@ function sanitizeEvent(body, existing, requireTeamName) {
   };
 }
 
-function sanitizeTournament(body, existing) {
+function sanitizeTournament(body, existing, organizerCode) {
   const prev = existing ? (existing.events || []) : [];
   const requireTeamName = body.requireTeamName !== false;
   const events = (Array.isArray(body.events) ? body.events : []).slice(0, 12)
@@ -326,7 +420,7 @@ function sanitizeTournament(body, existing) {
     zip: clean(body.zip, 10),
     phone: clean(body.phone, 30),
     email: clean(body.email, 80),
-    scorePin: (() => { const p = String(body.scorePin == null ? (existing ? existing.scorePin || "" : "") : body.scorePin).trim(); return /^\d{4,12}$/.test(p) && p !== String(PIN) ? p : ""; })(),
+    scorePin: (() => { const p = String(body.scorePin == null ? (existing ? existing.scorePin || "" : "") : body.scorePin).trim(); return /^\d{4,12}$/.test(p) && !(organizerCode && organizerCode(p)) ? p : ""; })(),
     events: events.length ? events : prev,
     requireTeamName,
     waiverOn: body.waiverOn !== false,
@@ -357,7 +451,10 @@ function sanitizeTournament(body, existing) {
 // A correct passcode is never counted. Requests without a passcode are never limited.
 const LIMITS = { ip: [10, 15 * 60], tour: [50, 60 * 60], all: [1000, 24 * 60 * 60] };
 const clientIp = req => String(req.headers["x-real-ip"] || String(req.headers["x-forwarded-for"] || "").split(",")[0] || "").trim().slice(0, 45) || "unknown";
-const failKeys = (ip, tid) => ({ ip: "hom:fail:ip:" + ip, all: "hom:fail:all", tour: tid ? "hom:fail:t:" + String(tid).slice(0, 80) : "" });
+// The per-device count is shared by every organization (and the administrator
+// screens), so a guesser can't get fresh tries by switching organizations. The
+// organizer and results counts belong to one organization.
+const failKeys = (space, ip, tid) => ({ ip: "hom:fail:ip:" + ip, all: space.keyPrefix + "fail:all", tour: tid ? space.keyPrefix + "fail:t:" + String(tid).slice(0, 80) : "" });
 async function failCounts(keys) {
   const list = [keys.ip, keys.all].concat(keys.tour ? [keys.tour] : []);
   const r = (await kv(["MGET", ...list])) || [];
@@ -371,13 +468,14 @@ async function noteFailure(keys, countTour) {
 }
 // Decides what a passcode grants, applying the limits. tourPin: that tournament's results passcode or "".
 // Returns { isAdmin, scoreOk, limited } — limited: true means answer 429.
-async function judgePin(req, pin, tid, tourPin) {
+async function judgePin(space, req, pin, tid, tourPin) {
   if (!pin) return { isAdmin: false, scoreOk: false, limited: false };
-  const keys = failKeys(clientIp(req), tourPin ? tid : "");
+  const keys = failKeys(space, clientIp(req), tourPin ? tid : "");
   const c = await failCounts(keys);
   if (c.ip >= LIMITS.ip[0]) return { isAdmin: false, scoreOk: false, limited: true };
   const adminPaused = c.all >= LIMITS.all[0], tourPaused = c.tour >= LIMITS.tour[0];
-  const adminMatch = !!PIN && pin === PIN, scoreMatch = !!tourPin && pin === tourPin;
+  // The DinkCup administrator passcode opens every organization (and the original store).
+  const adminMatch = isOrganizerCode(space, pin) || sameSecret(pin, ADMIN_PIN), scoreMatch = !!tourPin && sameSecret(pin, tourPin);
   if (adminMatch) return adminPaused ? { isAdmin: false, scoreOk: false, limited: true } : { isAdmin: true, scoreOk: false, limited: false };
   if (scoreMatch) return tourPaused ? { isAdmin: false, scoreOk: false, limited: true } : { isAdmin: false, scoreOk: true, limited: false };
   await noteFailure(keys, !!tourPin);
@@ -390,26 +488,61 @@ const TOO_MANY = { error: "Too many wrong passcodes. Wait 15 minutes and try aga
 // Generous enough for a few players sharing one Wi-Fi; they slow down mass fakes.
 const OPEN_LIMITS = { register: 8, waitlist: 8, note: 6, signWaiver: 30 };
 const OPEN_WINDOW = 10 * 60;
-async function openLimited(req, action) {
+async function openLimited(space, req, action) {
   const max = OPEN_LIMITS[action];
   if (!max) return false;
-  const key = "hom:open:" + action + ":" + clientIp(req);
+  const key = space.keyPrefix + "open:" + action + ":" + clientIp(req);
   const n = Number(await kv(["INCR", key]));
   if (n === 1) await kv(["EXPIRE", key, OPEN_WINDOW]);
   return n > max;
 }
 const TOO_MANY_OPEN = { error: "Too many requests from this device. Wait a few minutes and try again." };
 
+// Which organization a request is for: ?org=<slug> (or body.org). None = the original store.
+function orgParam(req, body) {
+  let v = req.query && req.query.org;
+  if (v == null && req.url) { try { v = new URL(req.url, "http://x").searchParams.get("org"); } catch { v = null; } }
+  if (v == null && body && body.org != null) v = body.org;
+  return v == null || v === "" ? null : String(Array.isArray(v) ? v[0] : v).toLowerCase().slice(0, 60);
+}
+function queryFlag(req, name) {
+  let v = req.query && req.query[name];
+  if (v == null && req.url) { try { v = new URL(req.url, "http://x").searchParams.get(name); } catch { v = null; } }
+  return v != null && v !== "" && v !== "0";
+}
+// Resolves the space, or answers 404 and returns null.
+async function resolveSpace(req, res, body) {
+  const slugIn = orgParam(req, body);
+  if (slugIn == null) return legacySpace();
+  if (!SLUG_RE.test(slugIn)) { res.status(404).json({ error: "No such club" }); return null; }
+  const reg = await readOrgs();
+  const rec = reg.orgs.find(o => o.slug === slugIn);
+  if (!rec) { res.status(404).json({ error: "No such club" }); return null; }
+  return orgSpace(rec);
+}
+
 export default async function (req, res) {
   res.setHeader("Cache-Control", "no-store");
   try {
     if (req.method === "GET") {
-      const { db, t } = await readDb();
+      // The public list of organizations, for the landing page.
+      if (queryFlag(req, "orgs")) {
+        const reg = await readOrgs();
+        return res.status(200).json({ orgs: reg.orgs.filter(o => o.listed !== false).map(orgPublic).sort((a, b) => a.name.localeCompare(b.name)) });
+      }
+      const space = await resolveSpace(req, res, null);
+      if (!space) return;
+      if (!space.org) {
+        const moved = await kv(["GET", MOVED_KEY]);
+        if (moved) return res.status(200).json({ moved: String(moved) });
+      }
+      const { db, t } = await readDb(space);
+      const org = space.org ? orgPublic(space.rec) : undefined;
       // Previews only ever get the public view, and touch no counters.
-      if (READ_ONLY) return res.status(200).json({ t, db: pub(db, false), readOnly: true });
+      if (READ_ONLY) return res.status(200).json({ t, db: pub(db, false), org, readOnly: true });
       // A wrong x-pin just gets the public view, but it counts as a wrong guess.
-      const g = await judgePin(req, String(req.headers["x-pin"] || ""), "", "");
-      return res.status(200).json({ t, db: pub(db, g.isAdmin) });
+      const g = await judgePin(space, req, String(req.headers["x-pin"] || "").slice(0, 16), "", "");
+      return res.status(200).json({ t, db: pub(db, g.isAdmin), org });
     }
     if (req.method !== "POST") {
       res.setHeader("Allow", "GET, POST");
@@ -419,9 +552,16 @@ export default async function (req, res) {
     // Previews refuse every change before reading anything or counting anything.
     if (READ_ONLY) return res.status(403).json({ error: READ_ONLY_MSG });
     const body = typeof req.body === "string" ? JSON.parse(req.body || "{}") : (req.body || {});
+    const isOrgAdmin = typeof body.action === "string" && ORG_ACTIONS.has(body.action);
+    const space = isOrgAdmin ? null : await resolveSpace(req, res, body);
+    if (!isOrgAdmin && !space) return;
+    if (space && !space.org) {
+      const moved = await kv(["GET", MOVED_KEY]);
+      if (moved) return res.status(409).json({ error: "This site has moved. Reload the page.", moved: String(moved) });
+    }
     // Replay on a save conflict (someone else saved between our read and write).
     for (let attempt = 0; ; attempt++) {
-      try { return await handlePost(req, res, body, attempt); }
+      try { return isOrgAdmin ? await handleOrgAdmin(req, res, body, attempt) : await handlePost(space, req, res, body, attempt); }
       catch (e) {
         if (!(e && e.conflict) || attempt >= 9) throw e;
         await new Promise(r => setTimeout(r, Math.random() * Math.min(1000, 25 * 2 ** attempt)));
@@ -434,18 +574,141 @@ export default async function (req, res) {
   }
 }
 
-async function handlePost(req, res, body, attempt) {
+// ---- DinkCup administrator actions (organizations) ------------------------------
+// Only the DINKCUP_ADMIN_PASSCODE may use these. Wrong guesses count against the
+// same per-device limit as every other passcode, plus their own daily total.
+const ORG_ACTIONS = new Set(["orgCheck", "orgList", "orgCreate", "orgUpdate", "orgSetPasscode", "orgCopyLegacy"]);
+const ADMIN_FAIL_ALL = "dc:fail:admin";
+async function judgeAdmin(req, pin) {
+  if (!pin) return { ok: false, limited: false };
+  const keys = { ip: "hom:fail:ip:" + clientIp(req), all: ADMIN_FAIL_ALL, tour: "" };
+  const c = await failCounts(keys);
+  if (c.ip >= LIMITS.ip[0]) return { ok: false, limited: true };
+  if (sameSecret(pin, ADMIN_PIN)) return c.all >= LIMITS.all[0] ? { ok: false, limited: true } : { ok: true, limited: false };
+  await noteFailure(keys, false);
+  return { ok: false, limited: false };
+}
+// A short count of everything in a store, to compare a copy with its original.
+function countDb(db) {
+  const n = { tournaments: 0, events: 0, teams: 0, results: 0, waivers: 0, notes: 0, eventTypes: 0, directors: 0, themes: 0 };
+  if (!db) return n;
+  n.tournaments = (db.tournaments || []).length;
+  n.eventTypes = (db.eventTypes || []).length; n.directors = (db.directors || []).length; n.themes = (db.themes || []).length;
+  for (const t of db.tournaments || []) {
+    n.waivers += (t.waivers || []).length; n.notes += (t.notes || []).length;
+    for (const e of t.events || []) { n.events++; n.teams += (e.teams || []).length; n.results += Object.keys(e.results || {}).length; }
+  }
+  return n;
+}
+async function handleOrgAdmin(req, res, body, attempt) {
+  if (!ADMIN_PIN) return res.status(403).json({ error: "Clubs are switched off: DINKCUP_ADMIN_PASSCODE is not set." });
+  const g = await judgeAdmin(req, String(body.pin || "").slice(0, 16));
+  if (g.limited) return res.status(429).json(TOO_MANY);
+  if (!g.ok) return res.status(401).json({ error: "bad passcode" });
+  const a = body.action;
+  if (a === "orgCheck") return res.status(200).json({ ok: true, role: "dinkcup" });
+  const reg = await readOrgs();
+  const list = () => reg.orgs.map(orgForAdmin).sort((x, y) => x.name.localeCompare(y.name));
+  if (a === "orgList") {
+    // Also how many tournaments each organization holds (null = no data saved yet).
+    const all = list();
+    if (all.length) {
+      const raws = (await kv(["MGET", ...all.map(o => "org:" + o.slug + ":db")])) || [];
+      all.forEach((o, i) => { let n = null; try { const d = raws[i] ? JSON.parse(raws[i]) : null; n = d && Array.isArray(d.tournaments) ? d.tournaments.length : null; if (d && d.copiedFromOriginal) o.copiedFromOriginal = d.copiedFromOriginal; } catch { n = null; } o.tournaments = n; });
+    }
+    const legacy = await kv(["GET", DB_KEY]);
+    let legacyTours = null; try { const d = legacy ? JSON.parse(legacy) : null; legacyTours = d && Array.isArray(d.tournaments) ? d.tournaments.length : null; } catch { legacyTours = null; }
+    return res.status(200).json({ orgs: all, original: { tournaments: legacyTours } });
+  }
+
+  const slugIn = clean(body.slug, 60).toLowerCase();
+  const rec = reg.orgs.find(o => o.slug === slugIn);
+  const passIn = body.passcode == null ? "" : String(body.passcode).trim();
+  const badPass = p => !PASS_RE.test(p) ? "The passcode must be 4 to 12 digits." : sameSecret(p, ADMIN_PIN) ? "Use a passcode different from the DinkCup administrator passcode." : "";
+
+  if (a === "orgCreate") {
+    if (!SLUG_RE.test(slugIn)) return res.status(400).json({ error: "The link name must be 1 to 40 lowercase letters, numbers or dashes." });
+    if (RESERVED_SLUGS.has(slugIn)) return res.status(400).json({ error: "That link name is reserved. Choose another." });
+    if (rec) return res.status(409).json({ error: "A club already uses that link name." });
+    const name = clean(body.name, 80);
+    if (!name) return res.status(400).json({ error: "The club needs a name." });
+    const pe = badPass(passIn); if (pe) return res.status(400).json({ error: pe });
+    // Never hand a new organization someone else's leftover data.
+    const left = (await kv(["MGET", "org:" + slugIn + ":db", "org:" + slugIn + ":updated"])) || [];
+    if (left[0] != null || left[1] != null) return res.status(409).json({ error: "Data already exists under that link name. Choose another." });
+    reg.orgs.push({ slug: slugIn, name, city: clean(body.city, 60), state: clean(body.state, 40), listed: body.listed !== false,
+      pass: hashPass(passIn), created: new Date().toISOString() });
+    await writeOrgs(reg);
+    return res.status(200).json({ ok: true, org: orgForAdmin(reg.orgs[reg.orgs.length - 1]), orgs: list() });
+  }
+  if (!rec) return res.status(404).json({ error: "No such club" });
+  if (a === "orgUpdate") {
+    if (body.name != null) { const nm = clean(body.name, 80); if (!nm) return res.status(400).json({ error: "The club needs a name." }); rec.name = nm; }
+    if (body.city != null) rec.city = clean(body.city, 60);
+    if (body.state != null) rec.state = clean(body.state, 40);
+    if (body.listed != null) rec.listed = !!body.listed;
+    await writeOrgs(reg);
+    return res.status(200).json({ ok: true, org: orgForAdmin(rec), orgs: list() });
+  }
+  if (a === "orgSetPasscode") {
+    const pe = badPass(passIn); if (pe) return res.status(400).json({ error: pe });
+    // A tournament's results passcode must never also be the organizer passcode.
+    const cur = await kv(["GET", "org:" + rec.slug + ":db"]);
+    let curDb = null; try { curDb = cur ? JSON.parse(cur) : null; } catch { curDb = null; }
+    const clash = ((curDb && curDb.tournaments) || []).find(t => t.scorePin && sameSecret(String(t.scorePin), passIn));
+    if (clash) return res.status(400).json({ error: "\u201c" + clash.name + "\u201d uses that as its results passcode. Choose a different organizer passcode." });
+    rec.pass = hashPass(passIn);
+    await writeOrgs(reg);
+    return res.status(200).json({ ok: true, org: orgForAdmin(rec) });
+  }
+  if (a === "orgCopyLegacy") {
+    // Copies the original store (hom:db) into an organization that has no data yet.
+    // The original is read only, never changed. Returns both counts side by side.
+    const sp = orgSpace(rec);
+    const [have, stamp] = (await kv(["MGET", sp.dbKey, sp.stampKey])) || [];
+    const raw = await kv(["GET", DB_KEY]);
+    if (raw == null) return res.status(404).json({ error: "The original store has no data to copy." });
+    // Only one organization ever receives the original data.
+    const others = reg.orgs.filter(o => o.slug !== rec.slug).map(o => "org:" + o.slug + ":db");
+    if (others.length) {
+      const raws = (await kv(["MGET", ...others])) || [];
+      const taken = raws.some(x => { try { return !!(x && JSON.parse(x).copiedFromOriginal); } catch { return false; } });
+      if (taken) return res.status(409).json({ error: "The original data was already copied into another club." });
+    }
+    let src; try { src = JSON.parse(raw); } catch { src = null; }
+    if (!src || !Array.isArray(src.tournaments)) return res.status(500).json({ error: "The original store is unreadable; nothing copied." });
+    if (have != null || stamp != null) {
+      let cur = null; try { cur = JSON.parse(have); } catch { cur = null; }
+      return res.status(409).json({ error: "This club already has data; nothing copied.", original: countDb(src), copy: countDb(cur) });
+    }
+    const copy = JSON.parse(raw);
+    if (copy.v !== 3) upgrade(copy);
+    const clash = (copy.tournaments || []).find(t => t.scorePin && passMatches(rec.pass, String(t.scorePin)));
+    if (clash) return res.status(409).json({ error: "\u201c" + clash.name + "\u201d has a results passcode equal to this club\u2019s organizer passcode. Change the club\u2019s passcode first; nothing was copied." });
+    copy.copiedFromOriginal = new Date().toISOString();
+    BASE.set(copy, { space: sp, stamp: null });
+    await writeDb(copy);
+    await kv(["SET", MOVED_KEY, rec.slug]);
+    const back = JSON.parse(await kv(["GET", sp.dbKey]));
+    const original = countDb(src), copied = countDb(back);
+    return res.status(200).json({ ok: true, same: JSON.stringify(original) === JSON.stringify(copied), original, copy: copied });
+  }
+  return res.status(400).json({ error: "unknown action" });
+}
+
+async function handlePost(space, req, res, body, attempt) {
   {
     const OPEN = new Set(["note", "register", "waitlist", "signWaiver"]);   // actions that need no passcode
     const SCORE_ONLY = new Set(["score", "clearScore"]);      // actions a tournament's results passcode may do
     const pin = String(body.pin || "").slice(0, 16);
-    const { db } = await readDb();
+    const { db } = await readDb(space);
+    const organizerCode = p => isOrganizerCode(space, p) || sameSecret(p, ADMIN_PIN);
     const tourPin = (() => { const x = (db.tournaments || []).find(y => y.id === body.tournamentId); return x && /^\d{4,12}$/.test(x.scorePin || "") ? x.scorePin : ""; })();
-    const g = await judgePin(req, pin, body.tournamentId, tourPin);
+    const g = await judgePin(space, req, pin, body.tournamentId, tourPin);
     if (g.limited) return res.status(429).json(TOO_MANY);
     const isAdmin = g.isAdmin;
     // Count open-form use once per request (not again on a conflict replay).
-    if (OPEN.has(body.action) && !isAdmin && attempt === 0 && await openLimited(req, body.action)) return res.status(429).json(TOO_MANY_OPEN);
+    if (OPEN.has(body.action) && !isAdmin && attempt === 0 && await openLimited(space, req, body.action)) return res.status(429).json(TOO_MANY_OPEN);
     if (body.action === "checkScorePin") {
       return g.scoreOk ? res.status(200).json({ ok: true }) : res.status(401).json({ error: "bad passcode" });
     }
@@ -464,7 +727,7 @@ async function handlePost(req, res, body, attempt) {
     // the page can no longer check this itself, so say so.
     if (body.action === "create" || body.action === "update") {
       const sp = body.tournament && body.tournament.scorePin != null ? String(body.tournament.scorePin).trim() : "";
-      if (sp && sp === String(PIN)) return res.status(409).json({ error: "Results passcode must be different from the organizer passcode." });
+      if (sp && organizerCode(sp)) return res.status(409).json({ error: "Results passcode must be different from the organizer passcode." });
     }
 
     const find = id => db.tournaments.find(x => x.id === id);
@@ -679,7 +942,7 @@ async function handlePost(req, res, body, attempt) {
         tour.notes.push({ id: "n" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), who, text, at: Date.now(), ...(evOk ? { ev: nev } : {}) });
       }
       const t = await writeDb(db);
-      if (a === "note") await mailDirector(db, tour, tour.notes[tour.notes.length - 1]);
+      if (a === "note") await mailDirector(space, db, tour, tour.notes[tour.notes.length - 1]);
       return res.status(200).json({ t, db: pub(db, isAdmin) });
     }
 
@@ -741,14 +1004,14 @@ async function handlePost(req, res, body, attempt) {
       if (a === "clearScore") delete ev.results[id];
       else ev.results[id] = { a: clampScore(body.a), b: clampScore(body.b), status: body.status === "live" ? "live" : "done" };
     } else if (a === "create") {
-      const t = sanitizeTournament(body.tournament || {}, null);
+      const t = sanitizeTournament(body.tournament || {}, null, organizerCode);
       db.tournaments.push(t);
       if (!db.defaultId) db.defaultId = t.id;
       res.setHeader("X-New-Id", t.id);
     } else if (a === "update") {
       const cur = find(body.tournamentId);
       if (!cur) return res.status(404).json({ error: "no such tournament" });
-      const next = sanitizeTournament(body.tournament || {}, cur);
+      const next = sanitizeTournament(body.tournament || {}, cur, organizerCode);
       Object.assign(cur, next);
     } else if (a === "duplicate") {
       const cur = find(body.tournamentId);
