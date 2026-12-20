@@ -204,6 +204,73 @@ don't touch the database at all, not even the passcode counters.
 Organizers (correct passcode) are never held by the form limits. Players on
 one shared Wi-Fi count as one device.
 
+## Organizations (DinkCup)
+
+On every screen people see, an organization is called a **club** ("Find your club",
+"New club"). Behind the scenes (code, data keys, server actions, this README) it stays "organization".
+
+**Addresses**
+
+- `/<link-name>` (for example `/hills-of-minneola`): that organization's tournaments.
+  Every DinkCup page's browser tab ends with "DinkCup Tournament" (for example
+  "Christmas Cup · Hills of Minneola · DinkCup Tournament"); the original site keeps its old title.
+  The organization's name is the heading; its passcode and the browser's saved copy
+  belong to that organization only. Capitals and a trailing slash are tidied
+  (`vercel.json`: `trailingSlash: false` plus a rewrite of one-word addresses to `index.html`;
+  real files always win over the rewrite).
+- `/`: the DinkCup landing page (search by name or city) **once at least one organization
+  exists**. Until then `/` is the original Hills site, exactly as before, so uploading
+  these pages early changes nothing for visitors.
+- An unknown link name shows "Not found" with a button to the list.
+- `app-org.js` holds the organization and landing-page code.
+
+**Administrator screens: `/admin`**
+
+Sign in with `DINKCUP_ADMIN_PASSCODE` (kept only for that browser visit). Then:
+
+- see every organization (listed or hidden), its link, and how many tournaments it holds;
+- **New organization**: name, link name (suggested from the name; can't change later),
+  city, state, shown on the public list or not, organizer passcode (typed twice);
+- **Edit**: name, city, state, listed/hidden;
+- **Passcode**: replace an organization's organizer passcode (the old one stops at once);
+- **Copy Hills data**: copies the original site's data into an organization that has none,
+  then shows the original and the copy side by side. The original is only read. It can
+  happen once: after that the button disappears and the server refuses another copy.
+  From that moment the original data is frozen (`hom:moved` holds the link name): it refuses
+  changes, and pages on the original site go to the organization by themselves, keeping
+  `?waiver=` links working. To roll back, `DEL hom:moved` in the Upstash console.
+- A tournament's results passcode can never equal its organization's organizer passcode:
+  setting such a passcode, or copying data that would cause it, is refused.
+
+**Server**
+
+- **No organization named** (today's site): the original store `hom:db`, opened by
+  `SCORE_PASSCODE`. Nothing about it changed.
+- **`/api/data?org=<link-name>`**: that organization's own store `org:<link-name>:db`,
+  with its own save stamp, daily backups (`org:<link-name>:backup:YYYY-MM-DD`),
+  form limits and comment-email cap. Its organizer passcode is stored only as a
+  salted scrypt hash in the organization list (`dc:orgs`), never in plain text.
+- **`DINKCUP_ADMIN_PASSCODE`** (Vercel environment variable, 4–12 digits, Production only):
+  the DinkCup administrator passcode. It opens every organization and is the only
+  passcode for the organization actions below. Unset, those actions are switched off.
+  Set it only in Vercel — never in a file or a chat.
+- **Wrong guesses**: the per-device limit (10 per 15 minutes) is shared across all
+  organizations; each organization has its own daily total; administrator misses
+  have their own daily total (`dc:fail:admin`).
+
+Organization actions (POST `/api/data`, `pin` = administrator passcode):
+
+| action | does |
+|---|---|
+| `orgCheck` | confirms the administrator passcode |
+| `orgList` | every organization, listed or not |
+| `orgCreate` | `slug` (link name: lowercase letters, numbers, dashes), `name`, `city`, `state`, `listed`, `passcode` |
+| `orgUpdate` | change `name`, `city`, `state`, `listed` (the link name can't change) |
+| `orgSetPasscode` | new organizer `passcode` |
+| `orgCopyLegacy` | copies the original store into an organization that has no data yet; the original is only read. Returns both counts side by side (`same: true` when they match) |
+
+Public: `GET /api/data?orgs=1` lists the listed organizations (name, link name, city, state).
+
 ## API
 
 `GET /api/data` → `{ t, db }`

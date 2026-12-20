@@ -303,3 +303,35 @@ body.dragon{cursor:grabbing;user-select:none;-webkit-user-select:none}
 .keys button.ok:disabled{opacity:.45;cursor:default}
 .dots{flex-wrap:wrap;min-height:48px;align-items:center}
 .dots.empty span{font-size:13px;font-weight:600;color:var(--n7)}
+
+/* DinkCup landing page and organization links */
+.orgcard{display:grid;grid-template-columns:1fr auto;align-items:center;column-gap:10px;border-top:2px solid var(--div);padding:14px 16px;color:var(--ink);text-decoration:none;min-height:60px}
+.orgcard:hover{background:var(--tint,#e7f1e5);color:var(--ink)}
+.orgcard .orgname{grid-column:1;font-size:17px;font-weight:800;line-height:1.15}
+.orgcard .orgwhere{grid-column:1;font-size:12px;color:var(--n7);margin-top:3px}
+.orgcard .orggo{grid-column:2;grid-row:1/span 2;font-size:24px;font-weight:800;color:var(--green)}
+.orgsearch{border-bottom:0}
+.orgsearch input[type=search]{width:100%;font-size:16px;font-weight:600;padding:11px 12px;border:2px solid var(--n3);background:#fff;color:var(--ink);min-height:46px;font-family:var(--f)}
+.orgsearch input[type=search]:focus{outline:0;border-color:var(--green)}
+a.cta{text-decoration:none}
+.dcfoot{display:block;margin:18px 16px 0;padding:12px 0 0;border-top:1px solid var(--n3);font-size:12px;font-weight:700;letter-spacing:.04em;color:var(--n7);text-decoration:none}
+.dcfoot:hover{color:var(--green)}
+
+/* DinkCup administrator screens */
+.admorg{border-top:2px solid var(--div);padding:14px 16px}
+.admorg .chips{margin-top:8px}
+.admacts{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
+.admacts a.tbtn{text-decoration:none;display:inline-flex;align-items:center}
+.admok{margin:12px 16px 0;padding:11px 13px;background:var(--mint);border-left:5px solid var(--green);font-size:13px;font-weight:700;color:var(--ink)}
+.admok.big{font-size:15px;margin-bottom:12px}
+.admfixed{font-size:15px;font-weight:700;padding:11px 0;overflow-wrap:anywhere}
+.fnote.bad{background:#f6e6e2;color:var(--red);font-weight:700}
+.admform .fsec input[type=password]{width:100%;font-size:18px;font-weight:700;letter-spacing:.2em;padding:11px 12px;border:2px solid var(--n3);background:#fff;color:var(--ink);min-height:46px;font-family:var(--f)}
+.admform .fsec input[type=password]:focus{outline:0;border-color:var(--green)}
+.admlist{margin:0 16px 12px;padding-left:34px}
+.admcmp{margin:12px 16px;border:2px solid var(--ink);background:#fff}
+.admcr{display:grid;grid-template-columns:1fr 72px 72px;gap:8px;padding:8px 12px;font-size:13px;border-top:1px solid var(--n3);font-variant-numeric:tabular-nums}
+.admcr b{text-align:right}
+.admcr.h{border-top:0;background:var(--mint);font-size:10px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:var(--n7)}
+.admcr.diff{background:#f6e6e2;color:var(--red)}
+a.fbtn{text-decoration:none;display:flex;align-items:center}

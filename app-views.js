@@ -54,11 +54,12 @@ function masthead(title, sub, back) {
 function viewHome() {
   var live = tours(), archived = (S.db.tournaments || []).filter(function (t) { return t.archived; })
     .sort(function (x, y) { var kx = (x.date || "") + (x.time || ""), ky = (y.date || "") + (y.time || ""); return ky < kx ? -1 : ky > kx ? 1 : (y.createdAt || 0) - (x.createdAt || 0); });
-  var h = masthead("Pickleball<br>Tournaments", "Hills of Minneola · Pick an event", false);
+  var h = masthead(DC.org && DC.name ? esc(DC.name) : "Pickleball<br>Tournaments", dcHomeSub(), false);
   h += '<button class="cta" data-act="new">+ Create tournament</button>';
   h += '<button class="cta ghost" data-act="openhelp">❓ How to use this app</button>';
   if (!live.length) {
-    h += '<div class="empty">No tournaments yet. Create one, add its event types, and every schedule, pool and bracket builds itself.</div>';
+    h += S.sync === "loading" && DC.org ? '<div class="empty">Loading tournaments\u2026</div>'
+      : '<div class="empty">No tournaments yet. Create one, add its event types, and every schedule, pool and bracket builds itself.</div>';
   }
   h += '<div class="tlist">';
   live.forEach(function (t) {
@@ -104,7 +105,9 @@ function viewHome() {
         (S.menu === t.id ? menu(t) : '') + '</div>';
     });
   }
-  h += '</div><div class="pad"></div>';
+  h += '</div>';
+  if (DC.org) h += '<a class="dcfoot" href="/">All clubs on <b>DinkCup</b> \u203a</a>';
+  h += '<div class="pad"></div>';
   return h;
 }
 
@@ -609,6 +612,9 @@ function viewHelp() {
     '<div class="hdmain"><h1>How to use this app</h1><div class="sub">Players, scorekeepers and organizers</div></div></div>';
   var sec = function (title, body) { return '<div class="lbl rule">' + esc(title) + '</div><div class="hlpbox">' + body + '</div>'; };
   h += '<div class="hlpbox intro">Everything works from your phone \u2014 no login, no app to install. Players need no passcode. Scorekeepers use the tournament\u2019s <b>results passcode</b>; everything else needs the <b>organizer passcode</b>. Both are 4 to 12 digits: type the code on the keypad and tap <b>Enter</b>.</div>';
+  if (DC.org) h += sec("Your club", '<p>This is <b>' + esc(DC.name || "your club") + '</b> on DinkCup. Its own link is <b>' + esc(location.host + "/" + DC.org) + '</b> \u2014 bookmark it or share it with players. Other clubs and communities use DinkCup too; their tournaments, players and passcodes are completely separate.</p>' +
+    '<p>To see every club, open <b>All clubs on DinkCup</b> at the bottom of the home screen (or go to <b>' + esc(location.host) + '</b>). Some clubs aren\u2019t listed there; you reach them only by their link.</p>' +
+    '<p>Passcodes belong to one club. Your club\u2019s organizer passcode doesn\u2019t work anywhere else, and your phone keeps it only for this club.</p>');
   h += sec("Finding your tournament", '<p>The home screen lists every open tournament. Tap one to open it. Past tournaments are under <b>Archived</b>, newest first.</p>' +
     '<p>Each tournament can have its own <b>theme</b>, so its pages may look different (holiday colors, snow in the header…). The home screen always uses the standard look.</p>' +
     '<p>If a tournament has more than one division (e.g. Men’s Doubles and Mixed), the chips at the top switch between them. Most tabs can also show <b>All divisions</b> at once.</p>');
@@ -1660,6 +1666,7 @@ function confirmBox() {
 }
 
 function render() {
+  if (DC.notFound || (DC.mode !== "org" && DC.mode !== "legacy")) return renderDC();
   if (S.dragging) { S.renderPending = true; return; }
   var h = "";
   if (S.screen === "home") h = viewHome();
@@ -1678,6 +1685,7 @@ function render() {
   if (S.toast) h += '<div class="toast"><span>' + esc(S.toast) + '</span></div>';
   applyTheme(currentTheme());
   document.getElementById("app").innerHTML = h;
+  dcTitle();
   if (S.screen === "invite") {
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(drawInvite);
     else setTimeout(drawInvite, 0);

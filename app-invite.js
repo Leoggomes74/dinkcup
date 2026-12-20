@@ -102,7 +102,7 @@ function invDate(t) {
   };
 }
 
-var INV_LKEY = "hom.invite";
+var INV_LKEY = dcKey("invite");
 function invStore() { try { return JSON.parse(localStorage.getItem(INV_LKEY) || "{}"); } catch (e) { return {}; } }
 function invDefaults(t) {
   var th = invTheme(t);

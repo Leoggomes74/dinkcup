@@ -1,6 +1,6 @@
 // State, API access, routing, event handling.
-var API = "/api/data";
-var LKEY = "hom.db";
+var API = dcApi();          // "/api/data", or "/api/data?org=<link-name>" on an organization's page
+var LKEY = dcKey("db");
 var CLOUD = location.protocol !== "file:";
 
 var S = {
@@ -29,8 +29,8 @@ var S = {
   typeDraft: {}, newType: { name: "", singles: false }
 };
 
-try { S.unlocked = sessionStorage.getItem("hom.unlocked") === "1"; } catch (e) {}
-try { S.pinUsed = sessionStorage.getItem("hom.pin") || ""; S.scorer = sessionStorage.getItem("hom.role") === "score"; S.scorerFor = sessionStorage.getItem("hom.scoreTour") || ""; } catch (e) {}
+try { S.unlocked = sessionStorage.getItem(dcKey("unlocked")) === "1"; } catch (e) {}
+try { S.pinUsed = sessionStorage.getItem(dcKey("pin")) || ""; S.scorer = sessionStorage.getItem(dcKey("role")) === "score"; S.scorerFor = sessionStorage.getItem(dcKey("scoreTour")) || ""; } catch (e) {}
 try { var c = localStorage.getItem(LKEY); if (c) S.db = JSON.parse(c); } catch (e) {}
 
 // ---- shape guards ----------------------------------------------------------
@@ -55,8 +55,11 @@ function upgradeDb(db) {
   return db;
 }
 
-// Offline / first-run fallback so the app is never an empty shell.
-if (!S.db || !Array.isArray(S.db.tournaments) || !S.db.tournaments.length) {
+// Offline / first-run fallback so the original site is never an empty shell.
+// An organization's page starts empty until its own data arrives.
+if (DC.org) {
+  if (!S.db || !Array.isArray(S.db.tournaments)) S.db = { tournaments: [], eventTypes: TModel.DEFAULT_TYPES.map(function (t) { return { id: t.id, name: t.name, singles: t.singles }; }), defaultId: null, v: 3 };
+} else if (!S.db || !Array.isArray(S.db.tournaments) || !S.db.tournaments.length) {
   S.db = { tournaments: [demoTournament()], eventTypes: TModel.DEFAULT_TYPES.map(function (t) { return { id: t.id, name: t.name, singles: t.singles }; }), defaultId: "hills-2026", v: 3 };
 }
 upgradeDb(S.db);
@@ -120,8 +123,14 @@ function toast(msg, ms) { S.toast = msg; render(); setTimeout(function () { S.to
 function load(quiet) {
   if (!CLOUD) { S.sync = "local"; return Promise.resolve(false); }
   return fetch(API, { cache: "no-store", headers: S.unlocked && S.pinUsed ? { "x-pin": S.pinUsed } : {} })
-    .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+    .then(function (r) {
+      if (r.status === 404 && DC.org) { DC.notFound = true; render(); return null; }
+      if (!r.ok) throw new Error(r.status); return r.json();
+    })
     .then(function (d) {
+      if (!d) return false;
+      if (d.moved && !DC.org) { dcFollowMove(d.moved); return false; }
+      if (d.org) dcSetOrg(d.org);
       if (d && d.db) { S.db = upgradeDb(d.db); cacheDb(); }
       S.sync = "live";
       render(); return true;
@@ -134,8 +143,8 @@ function post(payload, okMsg) {
   if (payload.action !== "note" && payload.action !== "waitlist") payload.pin = S.pinUsed || "";
   return fetch(API, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) })
     .then(function (r) {
-      if (r.status === 401) { S.unlocked = false; S.scorer = false; S.pinUsed = ""; try { sessionStorage.removeItem("hom.unlocked"); sessionStorage.removeItem("hom.pin"); sessionStorage.removeItem("hom.role"); } catch (e) {} throw new Error("passcode"); }
-      if (r.status === 409) return r.json().then(function (j) { throw new Error(j.error || "not allowed"); });
+      if (r.status === 401) { S.unlocked = false; S.scorer = false; S.pinUsed = ""; try { sessionStorage.removeItem(dcKey("unlocked")); sessionStorage.removeItem(dcKey("pin")); sessionStorage.removeItem(dcKey("role")); } catch (e) {} throw new Error("passcode"); }
+      if (r.status === 409) return r.json().then(function (j) { if (j && j.moved && !DC.org) dcFollowMove(j.moved); throw new Error(j.error || "not allowed"); });
       if (!r.ok) return r.json().catch(function () { return {}; }).then(function (j) {
         if (r.status === 400 && j.error === "unknown action") throw new Error("Server is out of date \u2014 redeploy api/data.js");
         throw new Error(j.error ? j.error.charAt(0).toUpperCase() + j.error.slice(1) : String(r.status));
@@ -168,7 +177,7 @@ function needPin(then, scoreOk) {
 }
 function grantPin(role) {
   S.unlocked = role === "admin"; S.scorer = role === "score"; S.scorerFor = role === "score" ? S.gateTour : ""; S.pinUsed = S.pin;
-  try { sessionStorage.setItem("hom.unlocked", S.unlocked ? "1" : "0"); sessionStorage.setItem("hom.pin", S.pin); sessionStorage.setItem("hom.role", role); sessionStorage.setItem("hom.scoreTour", S.scorerFor); } catch (e) {}
+  try { sessionStorage.setItem(dcKey("unlocked"), S.unlocked ? "1" : "0"); sessionStorage.setItem(dcKey("pin"), S.pin); sessionStorage.setItem(dcKey("role"), role); sessionStorage.setItem(dcKey("scoreTour"), S.scorerFor); } catch (e) {}
   var then = S.gateThen; S.gate = null; S.gateThen = null; S.pin = "";
   render();
   if (role === "admin") load(true).then(function () { if (then) then(); });
@@ -963,22 +972,49 @@ document.addEventListener("click", function (e) {
   stepScore(+p[0], p[1] === "a" ? "a" : "b", +p[2]);
 });
 
-(function () {
-  var m = /[?&]waiver=([^&]+)/.exec(location.search);
-  if (!m) return;
-  S.tourId = decodeURIComponent(m[1]); S.screen = "waiver"; S.wvFrom = { screen: "event", tab: "teams" }; S.wv = wvBlank();
-  var tw = tour(); S.evId = tw && tw.events && tw.events[0] ? tw.events[0].id : null;
-})();
-render();
-if (CLOUD) {
-  load(true).then(function () { var tw = tour(); if (tw && !S.evId && tw.events && tw.events[0]) { S.evId = tw.events[0].id; render(); } });
-  setInterval(function () {
-    var ae = document.activeElement;
-    var typing = ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName);
-    if (!S.editing && !S.gate && !S.form && !S.teamEdit && S.screen !== "types" && S.screen !== "invite" && !typing && document.visibilityState !== "hidden") load(true);
-  }, 10000);
-  document.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible") load(true); });
+// ---- start ------------------------------------------------------------------
+function startApp() {
+  (function () {
+    var m = /[?&]waiver=([^&]+)/.exec(location.search);
+    if (!m) return;
+    S.tourId = decodeURIComponent(m[1]); S.screen = "waiver"; S.wvFrom = { screen: "event", tab: "teams" }; S.wv = wvBlank();
+    var tw = tour(); S.evId = tw && tw.events && tw.events[0] ? tw.events[0].id : null;
+  })();
+  render();
+  if (CLOUD) {
+    load(true).then(function () { var tw = tour(); if (tw && !S.evId && tw.events && tw.events[0]) { S.evId = tw.events[0].id; render(); } });
+    setInterval(function () {
+      var ae = document.activeElement;
+      var typing = ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName);
+      if (!DC.notFound && !S.editing && !S.gate && !S.form && !S.teamEdit && S.screen !== "types" && S.screen !== "invite" && !typing && document.visibilityState !== "hidden") load(true);
+    }, 10000);
+    document.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible") load(true); });
+  }
 }
+// "/" shows the DinkCup landing page once any organization exists; until then
+// (and on file:// copies) it is the original site, exactly as before.
+function dcCheckRoot() {
+  if (!CLOUD) { if (DC.mode === "deciding") { DC.mode = "legacy"; dcTitle(); startApp(); } return; }
+  dcLoadOrgs().then(function (list) {
+    if (list === null) {
+      if (DC.mode === "deciding") { DC.mode = "legacy"; dcTitle(); startApp(); }
+      else if (DC.mode === "landing") renderDC();
+      return;
+    }
+    var want = list.length ? "landing" : "legacy";
+    try { localStorage.setItem("dc.root", want); } catch (e) {}
+    if (DC.mode === "deciding" || (DC.mode === "landing" && want === "legacy")) {
+      DC.mode = want; dcTitle();
+      if (want === "landing") renderDC(); else startApp();
+    } else if (DC.mode === "landing") renderDC();
+    // The original site already running switches to the landing page on the next visit.
+  });
+}
+dcTitle();
+if (DC.mode === "admin") renderAdmin();
+else if (DC.mode === "org") startApp();
+else if (DC.mode === "legacy") { startApp(); dcCheckRoot(); }
+else { renderDC(); dcCheckRoot(); }
 
 document.addEventListener("change", function (e) {
   var el = e.target.closest("select[data-nowf]"); if (!el) return;
