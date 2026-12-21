@@ -152,8 +152,13 @@ document.addEventListener("input", function (e) {
   var box = document.getElementById("dcorgs"); if (box) box.innerHTML = dcOrgCards();
 });
 document.addEventListener("click", function (e) {
-  var s = e.target.closest && e.target.closest('[data-dc="signin"],[data-dc="adminopen"]'); if (!s) return;
+  var s = e.target.closest && e.target.closest('[data-dc="signin"],[data-dc="signout"],[data-dc="adminopen"]'); if (!s) return;
   if (s.getAttribute("data-dc") === "signin") return needPin(function () { render(); });
+  if (s.getAttribute("data-dc") === "signout") {
+    S.unlocked = false; S.scorer = false; S.pinUsed = ""; S.scorerFor = "";
+    try { ["unlocked", "pin", "role", "scoreTour"].forEach(function (k) { sessionStorage.removeItem(dcKey(k)); }); } catch (x) {}
+    S.screen = "home"; S.tourId = null; return load(true).then(function () { render(); toast("Signed out"); });
+  }
   // A disabled club: only the DinkCup administrator passcode opens it.
   needPin(function () { DC.disabled = false; load(true).then(function () { render(); }); });
 });

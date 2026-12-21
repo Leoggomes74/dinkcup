@@ -57,7 +57,10 @@ function viewHome() {
   var h = masthead(DC.org && DC.name ? esc(DC.name) : "Pickleball<br>Tournaments", dcHomeSub(), false);
   h += '<button class="cta" data-act="new">+ Create tournament</button>';
   // Shown only once an organizer has signed in (any organizer action asks for the passcode).
-  if (DC.org && S.unlocked && !S.scorer) h += '<button class="cta ghost" data-pact="open">Club players</button><button class="cta ghost" data-act="wvclub">Club waiver</button>';
+  // Club management: a clear way in for organizers, without opening a tournament first.
+  if (DC.org) h += S.unlocked && !S.scorer
+    ? '<button class="cta ghost" data-pact="open">Club players</button><button class="cta ghost" data-act="wvclub">Club waiver</button>'
+    : '<button class="cta ghost" data-dc="signin">\ud83d\udd11 Organizer sign in</button>';
   h += '<button class="cta ghost" data-act="openhelp">❓ How to use this app</button>';
   if (!live.length) {
     h += S.sync === "loading" && DC.org ? '<div class="empty">Loading tournaments\u2026</div>'
@@ -108,6 +111,8 @@ function viewHome() {
     });
   }
   h += '</div>';
+  // Signed-in organizers can sign out here.
+  if (DC.org && S.unlocked && !S.scorer) h += '<button type="button" class="linkbtn cmtsignin" data-dc="signout">Organizer: sign out</button>';
   if (DC.org) h += '<a class="dcfoot" href="/?clubs">All clubs on <b>DinkCup</b> \u203a</a>';
   h += '<div class="pad"></div>';
   return h;
@@ -637,7 +642,7 @@ function viewHelp() {
   if (DC.org) h += sec("Your club", '<p>This is <b>' + esc(DC.name || "your club") + '</b> on DinkCup. Its own link is <b>' + esc(location.host + "/" + DC.org) + '</b> \u2014 bookmark it or share it with players. Other clubs and communities use DinkCup too; their tournaments, players and passcodes are completely separate.</p>' +
     '<p>To see every club, open <b>All clubs on DinkCup</b> at the bottom of the home screen (or go to <b>' + esc(location.host) + '</b>). Some clubs aren\u2019t listed there; you reach them only by their link.</p>' +
     '<p>Passcodes belong to one club. Your club\u2019s organizer passcode doesn\u2019t work anywhere else, and your phone keeps it only for this club.</p>');
-  if (DC.org) h += sec("Club players (organizers)", '<p>Every club keeps one list of its players. Once you have entered the organizer passcode (for example by tapping <b>+ Create tournament</b> or a tournament\u2019s <b>\u22ef</b> menu), a <b>Club players</b> button appears on the home screen. Players never see it.</p>' +
+  if (DC.org) h += sec("Club players (organizers)", '<p>Every club keeps one list of its players. Tap <b>Organizer sign in</b> on the club\u2019s home screen and enter the organizer passcode: <b>Club players</b> and <b>Club waiver</b> appear. Players never see them. <b>Organizer: sign out</b> at the bottom of the home screen signs you out.</p>' +
     '<p>Players are added automatically when they register, join a waitlist or are put on a team. Names are matched ignoring capitals and accents, so \u201cJos\u00e9 Castillo\u201d and \u201cjose castillo\u201d are one player. When registering, players see matching names as they type; picking one keeps the spelling consistent.</p>' +
     '<p>For each player you can keep email, phone, an emergency contact and a skill rating (1.0 to 8.0). Only organizers see these. Nothing is copied in automatically: each player\u2019s page lists what they typed on their signed waivers, newest first, and <b>Use these</b> fills the form for you to check and save. Waivers are still signed once per tournament.</p>' +
     '<p><b>Possible duplicates</b> (for example \u201cSandra\u201d and \u201cSandra Hernandez\u201d) are listed at the top: <b>Keep</b> one name and everything moves to it, including teams, waitlists, waivers and past results, or tap <b>Not the same</b>. Renaming a player changes the name everywhere too. Players who are on a team can\u2019t be deleted; merge them instead.</p>');
@@ -656,7 +661,7 @@ function viewHelp() {
   h += sec("Registering", '<p>On the <b>Teams</b> tab (<b>Players</b> in individual round robin), if a division has room you’ll see a registration box. Enter your name — plus your partner and team name for doubles — and tap <b>Register</b>. No passcode needed.</p>' +
     '<p>Once the division is full, the box becomes a <b>Waitlist</b>. You’re listed by position (#1, #2…) and moved in, in order, if a spot opens. If registration is closed, the box doesn’t appear.</p>' +
     '<p>Made a typo? Ask the tournament director — corrections need the organizer passcode.</p>');
-  if (DC.org) h += sec("Club waiver (organizers)", '<p>Each club has a standard waiver. Once you have entered the organizer passcode, tap <b>Club waiver</b> on the home screen to change it. {tournament}, {organizer} and {venue} fill in automatically.</p>' +
+  if (DC.org) h += sec("Club waiver (organizers)", '<p>Each club has a standard waiver. Tap <b>Organizer sign in</b> on the home screen, then <b>Club waiver</b>, to change it. {tournament}, {organizer} and {venue} fill in automatically.</p>' +
     '<p>Every tournament uses the club\u2019s waiver unless you choose <b>Own text for this tournament</b> in Edit setup \u2192 Registration. Players still sign once for each tournament.</p>' +
     '<p>A tournament\u2019s waiver is locked in when its first player signs, so changing the club waiver later never changes what someone already signed.</p>');
   h += sec("Signing the waiver", '<p>If the tournament requires a waiver, <b>every player signs their own</b> — partners sign separately. Right after you register, the waiver opens automatically; when you’re done, tap <b>Sign for [partner]</b> to hand the phone over.</p>' +
