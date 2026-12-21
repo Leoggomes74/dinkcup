@@ -69,8 +69,33 @@ const APP_URL = process.env.APP_URL || "";
 const escH = s => String(s || "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 // At most this many comment emails per hour in total, so comment spam can't flood the inbox.
 const MAIL_PER_HOUR = 30;
+// Test-only: when MAIL_OUTBOX_KEY is set, emails are added to that Redis list
+// instead of being sent. Never set it on Vercel.
+const MAIL_OUTBOX = process.env.MAIL_OUTBOX_KEY || "";
+const mailReady = () => !!(MAIL_OUTBOX || (GMAIL_USER && GMAIL_PASS) || RESEND_KEY);
+// Sends one email. Returns true when the mail service accepted it.
+async function sendMail({ to, subject, html, text, fromName }) {
+  try {
+    if (MAIL_OUTBOX) { await kv(["RPUSH", MAIL_OUTBOX, JSON.stringify({ to, subject, text })]); return true; }
+    if (GMAIL_USER && GMAIL_PASS) {
+      const nodemailer = (await import("nodemailer")).default;
+      const tx = nodemailer.createTransport({ service: "gmail", auth: { user: GMAIL_USER, pass: GMAIL_PASS }, connectionTimeout: 5000, socketTimeout: 6000 });
+      await tx.sendMail({ from: '"' + String(fromName || "Tournament app").replace(/["\r\n]/g, "") + '" <' + GMAIL_USER + '>', to, subject, html, text });
+      return true;
+    }
+    if (!RESEND_KEY) return false;
+    const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), 4000);
+    const r = await fetch("https://api.resend.com/emails", {
+      method: "POST", signal: ctl.signal,
+      headers: { Authorization: "Bearer " + RESEND_KEY, "Content-Type": "application/json" },
+      body: JSON.stringify({ from: MAIL_FROM, to: [to], subject, html, text })
+    });
+    clearTimeout(tm);
+    return r.ok;
+  } catch (e) { console.error("email failed:", e && e.message); return false; }
+}
 async function mailDirector(space, db, tour, note) {
-  if (!GMAIL_USER && !RESEND_KEY) return;
+  if (!mailReady()) return;
   try {
     const key = space.keyPrefix + "mail:" + new Date().toISOString().slice(0, 13);
     const n = Number(await kv(["INCR", key]));
@@ -90,21 +115,7 @@ async function mailDirector(space, db, tour, note) {
     (link ? '<p style="margin:0"><a href="' + escH(link) + '" style="color:#2f6b45">Open the tournament app</a></p>' : '') + '</div>';
   const subject = (space.org ? "[" + space.name + "] " : "") + "New comment \u2014 " + tour.name + " (from " + note.who + ")";
   const text = tour.name + "\n\n" + note.who + ":\n" + note.text + (link ? "\n\n" + link : "");
-  try {
-    if (GMAIL_USER && GMAIL_PASS) {
-      const nodemailer = (await import("nodemailer")).default;
-      const tx = nodemailer.createTransport({ service: "gmail", auth: { user: GMAIL_USER, pass: GMAIL_PASS }, connectionTimeout: 5000, socketTimeout: 6000 });
-      await tx.sendMail({ from: '"' + (tour.name || "Tournament app").replace(/"/g, "") + '" <' + GMAIL_USER + '>', to: d.email, subject, html, text });
-      return;
-    }
-    const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), 4000);
-    await fetch("https://api.resend.com/emails", {
-      method: "POST", signal: ctl.signal,
-      headers: { Authorization: "Bearer " + RESEND_KEY, "Content-Type": "application/json" },
-      body: JSON.stringify({ from: MAIL_FROM, to: [d.email], subject, html, text })
-    });
-    clearTimeout(tm);
-  } catch (e) { console.error("comment email failed:", e && e.message); /* best-effort; comment already saved */ }
+  await sendMail({ to: d.email, subject, html, text, fromName: tour.name });   // best-effort; comment already saved
 }
 
 async function kv(command) {
@@ -247,6 +258,35 @@ const freshOrgDb = () => ({ v: 3, tournaments: [], eventTypes: DEFAULT_TYPES.map
 // punctuation ("José Castillo" = "jose castillo"), and creates a record for a new
 // name. Contact details and rating live only on the record and only organizers see them.
 const normName = s => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+// Waiver checks.
+// A typed signature must be the signer's own name: same first and last word, every
+// word of the name in order (a middle name or initial in between is fine).
+function sigMatches(sig, name) {
+  const s = normName(sig).split(" ").filter(Boolean), n = normName(name).split(" ").filter(Boolean);
+  if (!s.length || !n.length || s[0] !== n[0] || s[s.length - 1] !== n[n.length - 1]) return false;
+  let i = 0; for (const w of s) if (i < n.length && w === n[i]) i++;
+  return i === n.length;
+}
+const emailKey = e => String(e || "").trim().toLowerCase();
+const phoneKey = p => { const d = String(p || "").replace(/\D/g, ""); return d.length >= 7 ? d.slice(-10) : ""; };
+// Other players (club list and any waiver in the club) already using this email or phone.
+function contactClash(db, player, email, phone) {
+  const me = normName(player), em = emailKey(email), ph = phoneKey(phone);
+  const hit = { email: new Set(), phone: new Set() };
+  const look = (who, e, p) => {
+    if (!who || normName(who) === me) return;
+    if (em && emailKey(e) === em) hit.email.add(String(who));
+    if (ph && phoneKey(p) === ph) hit.phone.add(String(who));
+  };
+  (db.players || []).forEach(p => look(p.name, p.email, p.phone));
+  (db.tournaments || []).forEach(t => (t.waivers || []).forEach(w => { if (w && !w.paper) look(w.player, w.email, w.phone); }));
+  return hit;
+}
+// Emailed waiver codes: one per player per tournament, 15 minutes, 5 tries.
+const WV_CODE_TTL = 15 * 60, WV_CODE_TRIES = 5;
+const sha = s => crypto.createHash("sha256").update(String(s)).digest("hex");
+const wvCodeKey = (space, tourId, player) => space.keyPrefix + "wvcode:" + String(tourId).slice(0, 40) + ":" + sha(normName(player)).slice(0, 32);
+const wvCodeHash = (key, code) => sha(key + "|" + code);
 const RATING_RE = /^(?:[1-7](?:\.\d{1,3})?|8(?:\.0{1,3})?)$/;
 function eachEntry(db, fn) {
   for (const t of db.tournaments || []) for (const e of t.events || [])
@@ -580,7 +620,7 @@ const TOO_MANY = { error: "Too many wrong passcodes. Wait 15 minutes and try aga
 // ---- limits on the forms anyone can use (no passcode) -------------------------
 // Per device (IP), per 10 minutes. Organizers (correct passcode) are not limited.
 // Generous enough for a few players sharing one Wi-Fi; they slow down mass fakes.
-const OPEN_LIMITS = { register: 8, waitlist: 8, note: 6, signWaiver: 30 };
+const OPEN_LIMITS = { register: 8, waitlist: 8, note: 6, signWaiver: 30, waiverCode: 10 };
 const OPEN_WINDOW = 10 * 60;
 async function openLimited(space, req, action) {
   const max = OPEN_LIMITS[action];
@@ -818,7 +858,7 @@ async function handleOrgAdmin(req, res, body, attempt) {
 
 async function handlePost(space, req, res, body, attempt) {
   {
-    const OPEN = new Set(["note", "register", "waitlist", "signWaiver"]);   // actions that need no passcode
+    const OPEN = new Set(["note", "register", "waitlist", "signWaiver", "waiverCode"]);   // actions that need no passcode
     const SCORE_ONLY = new Set(["score", "clearScore"]);      // actions a tournament's results passcode may do
     const pin = String(body.pin || "").slice(0, 16);
     const { db } = await readDb(space);
@@ -998,7 +1038,49 @@ async function handlePost(space, req, res, body, attempt) {
     }
 
     // ---- player waivers ------------------------------------------------------
+    // A 6-digit code emailed to the signer: signing needs it, so the email is theirs.
+    if (a === "waiverCode") {
+      const tour = find(body.tournamentId);
+      if (!tour) return res.status(404).json({ error: "no such tournament" });
+      if (tour.waiverOn === false) return res.status(409).json({ error: "this tournament does not use a waiver" });
+      const want = normName(clean(body.player, 40));
+      let hit = "";
+      (tour.events || []).forEach(e => [...(e.teams || []), ...(e.waitlist || [])].forEach(t => (t.players || []).forEach(p => { if (!hit && normName(p) === want) hit = p; })));
+      if (!want || !hit) return res.status(409).json({ error: "that player is not registered in this tournament" });
+      if ((tour.waivers || []).some(w => w && normName(w.player) === want)) return res.status(409).json({ error: "this player has already signed \u2014 ask the director to reset it" });
+      const email = emailKey(clean(body.email, 80));
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(409).json({ error: "a valid email is needed" });
+      if (!mailReady()) return res.status(409).json({ error: "codes can't be emailed right now \u2014 ask the tournament director to sign you in at the desk" });
+      const per = async (k, max, ttl) => { const n = Number(await kv(["INCR", k])); if (n === 1) await kv(["EXPIRE", k, ttl]); return n > max; };
+      if (await per(space.keyPrefix + "wvmail:" + sha(email).slice(0, 32), 4, 3600)) return res.status(429).json({ error: "Too many codes sent to this email. Wait an hour, or ask the director at the desk." });
+      if (await per(space.keyPrefix + "wvhour:" + new Date().toISOString().slice(0, 13), 150, 7200)) return res.status(429).json({ error: "Too many codes right now. Wait a few minutes, or ask the director at the desk." });
+      const code = String(crypto.randomInt(0, 1000000)).padStart(6, "0"), key = wvCodeKey(space, tour.id, hit);
+      await kv(["SET", key, JSON.stringify({ e: email, h: wvCodeHash(key, code) }), "EX", WV_CODE_TTL]);
+      await kv(["DEL", key + ":t"]);
+      const club = space.org ? space.name : "";
+      const ok = await sendMail({
+        to: email, fromName: club || tour.name,
+        subject: code + " is your waiver code \u2014 " + tour.name,
+        text: "Your code to sign the " + tour.name + " waiver as " + hit + ":\n\n" + code + "\n\nIt expires in 15 minutes. If you didn't ask for it, you can ignore this email.",
+        html: '<div style="font-family:system-ui,sans-serif;font-size:15px;color:#123524"><p style="margin:0 0 8px">Your code to sign the <b>' + escH(tour.name) + '</b> waiver as <b>' + escH(hit) + '</b>:</p>' +
+          '<p style="margin:0 0 12px;font-size:30px;font-weight:700;letter-spacing:6px">' + code + '</p>' +
+          '<p style="margin:0;color:#5b6b60">It expires in 15 minutes. If you didn\'t ask for it, you can ignore this email.</p></div>'
+      });
+      if (!ok) { await kv(["DEL", key]); return res.status(409).json({ error: "we couldn't send the email \u2014 check the address, or ask the director to sign you in at the desk" }); }
+      return res.status(200).json({ ok: true });
+    }
+    // A director confirms a waiver whose contact details matched another player's.
+    if (a === "waiverFlagOk") {
+      const tour = find(body.tournamentId);
+      if (!tour) return res.status(404).json({ error: "no such tournament" });
+      const w = (tour.waivers || []).find(x => x && normName(x.player) === normName(clean(body.player, 40)));
+      if (!w) return res.status(409).json({ error: "no waiver for that player" });
+      delete w.flag; delete w.flagWith; w.flagOk = Date.now();
+      const t = await writeDb(db);
+      return res.status(200).json({ t, db: pub(db, isAdmin) });
+    }
     if (a === "signWaiver" || a === "waiverPaper" || a === "waiverClear") {
+      let codeUsed = "";
       const tour = find(body.tournamentId);
       if (!tour) return res.status(404).json({ error: "no such tournament" });
       tour.waivers = Array.isArray(tour.waivers) ? tour.waivers : [];
@@ -1021,12 +1103,41 @@ async function handlePost(space, req, res, body, attempt) {
         if (minor && !guardian) return res.status(409).json({ error: "a parent or guardian must sign for a minor" });
         if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(409).json({ error: "a valid email is needed" });
         if (!phone || !ecName || !ecPhone) return res.status(409).json({ error: "phone and emergency contact are needed" });
+        // 1. The signature is the signer's own name: the player's, or the parent's for a minor.
+        if (!sigMatches(sig, minor ? guardian : hit)) return res.status(409).json({ field: "sig",
+          error: minor ? "the signature must be the parent or guardian's name, as typed above" : "sign with your name as registered: " + hit + " (ask the director if it is registered wrong)" });
+        // 2. Signing needs the code emailed to this address; an organizer signing at the desk doesn't.
+        let verified = "desk";
+        if (!isAdmin) {
+          const code = String(body.code || "").replace(/\D/g, "");
+          if (!/^\d{6}$/.test(code)) return res.status(409).json({ field: "code", error: "enter the 6-digit code we emailed you" });
+          const key = wvCodeKey(space, tour.id, hit);
+          if (attempt === 0) {
+            const n = Number(await kv(["INCR", key + ":t"]));
+            if (n === 1) await kv(["EXPIRE", key + ":t", WV_CODE_TTL]);
+            if (n > WV_CODE_TRIES) return res.status(409).json({ field: "code", error: "too many tries \u2014 ask for a new code" });
+          }
+          let rec = null; try { rec = JSON.parse(await kv(["GET", key]) || "null"); } catch { rec = null; }
+          if (!rec) return res.status(409).json({ field: "code", error: "the code has expired \u2014 ask for a new one" });
+          if (rec.e !== emailKey(email)) return res.status(409).json({ field: "code", error: "the email changed after the code was sent \u2014 ask for a new code" });
+          const a1 = Buffer.from(String(rec.h)), b1 = Buffer.from(wvCodeHash(key, code));
+          if (a1.length !== b1.length || !crypto.timingSafeEqual(a1, b1)) return res.status(409).json({ field: "code", error: "that code is not right" });
+          verified = "email"; codeUsed = key;
+        }
+        // 3. Email or phone already used by another player: the signer confirms it is shared,
+        // and the waiver is marked for the director to check. Other players' names stay private.
+        const clash = contactClash(db, hit, email, phone);
+        const flag = [...(clash.email.size ? ["email"] : []), ...(clash.phone.size ? ["phone"] : [])];
+        if (flag.length && body.shared !== true) return res.status(409).json({ clash: flag,
+          error: "this " + flag.join(" and ") + " is already on file for another player" });
+        const flagWith = [...new Set([...clash.email, ...clash.phone])].slice(0, 6);
         tour.waivers = tour.waivers.filter(w => lower(w.player) !== want);
         tour.waivers.push({
           id: rid("wv"), player: hit, sig, minor, guardian, email, phone, ecName, ecPhone,
           ver: clean(body.ver, 16), at: Date.now(),
           ip: String(req.headers["x-forwarded-for"] || "").split(",")[0].trim().slice(0, 45),
-          ua: String(req.headers["user-agent"] || "").slice(0, 160)
+          ua: String(req.headers["user-agent"] || "").slice(0, 160),
+          verified, ...(flag.length ? { flag, flagWith } : {})
         });
 
       } else if (a === "waiverPaper") {
@@ -1035,6 +1146,7 @@ async function handlePost(space, req, res, body, attempt) {
         tour.waivers = tour.waivers.filter(w => lower(w.player) !== want);
       }
       const t = await writeDb(db);
+      if (codeUsed) await kv(["DEL", codeUsed, codeUsed + ":t"]).catch(() => {});   // a code signs once
       return res.status(200).json({ t, db: pub(db, isAdmin) });
     }
 
