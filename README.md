@@ -273,6 +273,15 @@ Organization actions (POST `/api/data`, `pin` = administrator passcode):
 
 Public: `GET /api/data?orgs=1` lists the listed organizations (name, link name, city, state).
 
+## Repeated round robin (pool play)
+
+Each pool division has **Times to play the round robin** (1×, 2× or 3×; default 1×) in setup →
+Divisions. With 2× or 3×, each pair in a pool plays again after the first round robin, with the
+two teams swapped; game ids gain `-R2`, `-R3` (the first time keeps its original ids, so existing
+divisions don't change). Labels read "Match 13 · Group A · 2nd round robin". All games count in
+the standings, and the knockout starts after every pool game is finished. Stored as
+`poolRepeat` on the division (1 for single elimination and the individual round robin).
+
 ## Club players (Player Master)
 
 Each club keeps one list of its players (`players` in the club's data).

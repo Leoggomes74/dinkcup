@@ -266,7 +266,7 @@ function blankEvent(typeId) {
   return {
     id: null, eventTypeId: typeId || (types()[0] || {}).id || "mixed-doubles",
     date: "", time: "08:00",
-    teamCount: 0, poolCount: 2, knockout: true, format: "pools", advancePerBracket: 1, thirdPlace: true,
+    teamCount: 0, poolCount: 2, knockout: true, format: "pools", advancePerBracket: 1, thirdPlace: true, poolRepeat: 1,
     mixRounds: 6, mixGames: 5, mixSit: 1,
     regOpen: true, maxTeams: 0,
     poolFormat: "to11win1", koFormat: "to11win2", finalFormat: "bo3to11",
@@ -342,7 +342,7 @@ function openEdit(id) {
         return {
           id: e.id, eventTypeId: e.eventTypeId, date: e.date || "", time: e.time || "",
           teamCount: (e.teams || []).length, poolCount: e.poolCount || 1, knockout: e.knockout !== false, format: e.format === "elim" || e.format === "mixer" ? e.format : "pools",
-          advancePerBracket: e.advancePerBracket || 1,
+          advancePerBracket: e.advancePerBracket || 1, poolRepeat: TModel.poolRepeat(e),
           mixRounds: e.mixRounds || 6, mixGames: e.mixGames || 5, mixSit: (e.mixRounds || 6) - (e.mixGames || 5),
           thirdPlace: e.thirdPlace != null ? !!e.thirdPlace : e.format !== "elim",
           regOpen: e.regOpen !== false, maxTeams: e.maxTeams || 0,
@@ -434,6 +434,7 @@ function submitForm() {
         poolCount: e.format === "mixer" ? 1 : (parseInt(e.poolCount, 10) || 1), knockout: e.format === "mixer" ? false : !!e.knockout, format: e.format === "elim" || e.format === "mixer" ? e.format : "pools",
         mixRounds: parseInt(e.mixRounds, 10) || 6, mixGames: parseInt(e.mixGames, 10) || 5,
         advancePerBracket: parseInt(e.advancePerBracket, 10) || 1, thirdPlace: !!e.thirdPlace,
+        poolRepeat: e.format === "elim" || e.format === "mixer" ? 1 : TModel.poolRepeat(e),
         regOpen: !!e.regOpen, maxTeams: parseInt(e.maxTeams, 10) || 0,
         poolFormat: e.poolFormat, koFormat: e.koFormat, finalFormat: e.finalFormat,
         courts: (e.courts || []).filter(function (c) { return c < (parseInt(f.courtCount, 10) || 0); }),
@@ -778,6 +779,11 @@ document.addEventListener("click", function (e) {
   if (act === "delev") {
     if (S.form.events.length < 2) { toast("A tournament needs one event"); return; }
     S.form.events.splice(+val, 1); S.form.error = ""; return render();
+  }
+  if (act === "setrepeat") {
+    var rp = val.split(":"), evrp = S.form.events[+rp[0]];
+    evrp.poolRepeat = Math.max(1, Math.min(4, parseInt(rp[1], 10) || 1));
+    return render();
   }
   if (act === "setformat") {
     var pf = val.split(":"), evfmt = S.form.events[+pf[0]];

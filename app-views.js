@@ -361,7 +361,14 @@ function viewForm() {
         h += '<div class="fsec last"><label>Final format</label>' + selectEl("data-ef", i + ":finalFormat", e.finalFormat, fmtOpts) + '</div>';
       } else {
         h += '<div class="fnote">' + (e.teamCount ? e.teamCount + ' ' + (single ? 'players' : 'teams') : 'No entries yet') + ' in ' + e.poolCount + ' pool' + (e.poolCount > 1 ? 's' : '') +
-          (e.teamCount ? ' — round robin inside each pool, ' + roundRobinCount(e) + ' matches.' : ' — the schedule builds itself as people register.') + '</div>';
+          (e.teamCount ? ' — round robin inside each pool' + (TModel.poolRepeat(e) > 1 ? ', played ' + repeatWord(TModel.poolRepeat(e)) : '') + ', ' + roundRobinCount(e) + ' matches.' : ' — the schedule builds itself as people register.') + '</div>';
+        var rep = TModel.poolRepeat(e);
+        h += '<div class="fsec"><label>Times to play the round robin</label><div class="pools">' + [1, 2, 3].map(function (n) {
+            return '<button type="button" class="pbtn' + (rep === n ? ' on' : '') + '" data-act="setrepeat" data-val="' + i + ':' + n + '">' + n + '\u00d7</button>';
+          }).join('') + '</div>' +
+          '<div class="fnote">' + (rep === 1 ? 'Each team plays every other team in its pool once.'
+            : 'Each team plays every other team in its pool ' + repeatWord(rep) + '. The ' + (rep === 2 ? 'second' : 'next') + ' time through follows the first, with the same pairings. All games count in the standings.') +
+          (e.id && e.teamCount ? ' Changing this after games are played keeps the scores of the games that stay.' : '') + '</div></div>';
         h += '<div class="fsec"><label>Pool game format</label>' + selectEl("data-ef", i + ":poolFormat", e.poolFormat, fmtOpts) + '</div>';
         h += '<div class="fsec check"><label><input type="checkbox" data-ef="' + i + ':knockout"' + (e.knockout ? ' checked' : '') + '> Play a knockout stage</label>' +
           '<div class="fnote">' + knockoutBlurb(e) + '</div></div>';
@@ -433,8 +440,9 @@ function roundRobinCount(e) {
   pools.forEach(function (p) { counts[p] = (counts[p] || 0) + 1; });
   var n = 0;
   Object.keys(counts).forEach(function (k) { var c = counts[k]; n += c * (c - 1) / 2; });
-  return n + (e.knockout ? (e.thirdPlace ? 4 : 3) : 0);
+  return n * TModel.poolRepeat(e) + (e.knockout ? (e.thirdPlace ? 4 : 3) : 0);
 }
+function repeatWord(n) { return n === 2 ? "twice" : n === 3 ? "three times" : n + " times"; }
 function thirdCheck(e, i) {
   return '<div class="fsec check"><label><input type="checkbox" data-ef="' + i + ':thirdPlace"' + (e.thirdPlace ? ' checked' : '') + '> Play a third-place match</label>' +
     '<div class="fnote">' + (e.thirdPlace ? 'The two semifinal losers play off for third place before the final.' : 'No third-place match — both semifinal losers finish joint third.') + '</div></div>';
@@ -630,7 +638,7 @@ function viewHelp() {
     '<li><b>Standing</b> — your place in the group table (your row highlighted) and whether you’re in a semifinal spot right now, qualified, out, or on the podium. In single elimination it shows how far you’ve gone and which game you play next if you win. In individual round robin it shows your rank and your record with each partner.</li>' +
     '<li><b>Your games</b> — every game you have, in running order, with court and result (W/L and scores).</li></ul>');
   h += sec("Tournament formats", '<ul class="hlplist">' +
-    '<li><b>Pool play</b> — teams play a round robin in groups; the top teams can advance to semifinals, an optional third-place match and a final.</li>' +
+    '<li><b>Pool play</b> — teams play a round robin in groups (once, or two or three times if the organizer chose so); the top teams can advance to semifinals, an optional third-place match and a final.</li>' +
     '<li><b>Single elimination</b> — a straight knockout bracket. Lose once and you’re out. There may be a third-place match.</li>' +
     '<li><b>Individual round robin</b> — you register alone. Each round you get a different partner and opponents, and you’re ranked on your own results.</li></ul>');
   h += sec("Registering", '<p>On the <b>Teams</b> tab (<b>Players</b> in individual round robin), if a division has room you’ll see a registration box. Enter your name — plus your partner and team name for doubles — and tap <b>Register</b>. No passcode needed.</p>' +
@@ -1503,7 +1511,7 @@ function tabInfo(t, e, v) {
     h += '<div class="erow' + (x.id === e.id && evs.length < 2 ? ' on' : '') + '"><div><div class="en">' + esc(typeName(x.eventTypeId)) + '</div>' +
       '<div class="ed">' + esc(when(x)) + '</div>' +
       '<div class="ed">' + (x.teams || []).length + (evSingle(x) ? ' players' : ' teams') + ' · ' + x.poolCount + (x.format === "elim" ? ' bracket' : ' pool') + (x.poolCount > 1 ? 's' : '') +
-      ' · ' + (x.format === "mixer" ? 'individual round robin' : x.format === "elim" ? 'single elimination' : (x.knockout ? 'knockout' : 'pool play only')) +
+      ' · ' + (x.format === "mixer" ? 'individual round robin' : x.format === "elim" ? 'single elimination' : ((TModel.poolRepeat(x) > 1 ? 'round robin ' + repeatWord(TModel.poolRepeat(x)) + ' · ' : '') + (x.knockout ? 'knockout' : 'pool play only'))) +
       (x.regOpen !== false && !t.locked ? ' · <b style="color:var(--green)">entries open</b>' : '') + '</div></div>' +
       '<div class="ep">' + xv.done.length + '/' + xv.scheduled + '</div></div>';
   });

@@ -66,30 +66,40 @@ function assignPools(count, poolCount) {
 }
 
 // ---- match list ------------------------------------------------------------
+// How many times each pair in a pool plays (1 = single round robin).
+function poolRepeat(tour) { return Math.max(1, Math.min(4, parseInt(tour.poolRepeat, 10) || 1)); }
+function legSuffix(leg) { return leg > 1 ? " \u00b7 " + (leg === 2 ? "2nd" : leg === 3 ? "3rd" : leg + "th") + " round robin" : ""; }
 // Pool matches, interleaved across pools round by round, then numbered.
+// With the round robin played more than once, each time through follows the
+// previous one, the pairings repeat with the two teams swapped, and the game
+// ids gain "-R2", "-R3"… (the first time keeps its original ids).
 function poolMatches(tour) {
-  var groups = poolsOf(tour), byRound = [], maxR = 0;
-  groups.forEach(function (teams, pi) {
-    var rs = rounds(teams.length);
-    maxR = Math.max(maxR, rs.length);
-    rs.forEach(function (pairs, ri) {
-      byRound[ri] = byRound[ri] || [];
-      pairs.forEach(function (pair) {
-        var A = teams[pair[0]], B = teams[pair[1]];
-        if (!A || !B) return;
-        byRound[ri].push({
-          id: "P" + pi + "-" + Math.min(A.local, B.local) + "-" + Math.max(A.local, B.local),
-          stage: "pool", pool: pi, round: ri + 1,
-          teamA: A.name, teamB: B.name, fmtKey: tour.poolFormat, ready: true
+  var groups = poolsOf(tour), byRound = [], maxR = 0, reps = poolRepeat(tour);
+  groups.forEach(function (teams) { maxR = Math.max(maxR, rounds(teams.length).length); });
+  for (var leg = 1; leg <= reps; leg++) {
+    groups.forEach(function (teams, pi) {
+      var rs = rounds(teams.length);
+      rs.forEach(function (pairs, ri) {
+        var slot = (leg - 1) * maxR + ri;
+        byRound[slot] = byRound[slot] || [];
+        pairs.forEach(function (pair) {
+          var A = teams[pair[0]], B = teams[pair[1]];
+          if (!A || !B) return;
+          if (leg % 2 === 0) { var X = A; A = B; B = X; }
+          byRound[slot].push({
+            id: "P" + pi + "-" + Math.min(A.local, B.local) + "-" + Math.max(A.local, B.local) + (leg > 1 ? "-R" + leg : ""),
+            stage: "pool", pool: pi, round: slot + 1, leg: leg,
+            teamA: A.name, teamB: B.name, fmtKey: tour.poolFormat, ready: true
+          });
         });
       });
     });
-  });
+  }
   var flat = [];
   byRound.forEach(function (r) { (r || []).forEach(function (m) { flat.push(m); }); });
   flat.forEach(function (m, i) {
     m.no = i + 1;
-    m.stage_label = "Match " + m.no + " · Group " + POOL_LETTERS[m.pool];
+    m.stage_label = "Match " + m.no + " · Group " + POOL_LETTERS[m.pool] + legSuffix(m.leg);
   });
   return flat;
 }
@@ -140,7 +150,7 @@ function decorate(tour, match) {
   var st = matchState(tour, match);
   return {
     id: match.id, no: match.no, stage: match.stage, stageLabel: match.stage_label || match.stage,
-    pool: match.pool, bracket: match.bracket, roundRank: match.roundRank, slotA: match.slotA, slotB: match.slotB,
+    pool: match.pool, leg: match.leg || 1, bracket: match.bracket, roundRank: match.roundRank, slotA: match.slotA, slotB: match.slotB,
     srcA: match.srcA || null, srcB: match.srcB || null, lsrcA: match.lsrcA || null, lsrcB: match.lsrcB || null,
     teamA: match.teamA, teamB: match.teamB, fmtKey: match.fmtKey,
     ready: match.ready !== false, seedA: match.seedA || "", seedB: match.seedB || "",
@@ -472,7 +482,7 @@ function applyGameNo(tour, list) {
   keys.forEach(function (k) { base = Math.max(base, gn[k] || 0); });
   list.slice().sort(function (a, b) { return a.no - b.no; }).forEach(function (m) {
     m.no = gn[m.id] || (base + (++extra));
-    if (m.stage === "pool") m.stageLabel = "Match " + m.no + " \u00b7 Group " + POOL_LETTERS[m.pool];
+    if (m.stage === "pool") m.stageLabel = "Match " + m.no + " \u00b7 Group " + POOL_LETTERS[m.pool] + legSuffix(m.leg);
   });
 }
 
@@ -1025,7 +1035,7 @@ function master(tour) {
 window.TModel = {
   FORMATS: FORMATS, FORMAT_KEYS: FORMAT_KEYS, CATEGORIES: CATEGORIES, POOL_LETTERS: POOL_LETTERS,
   DEFAULT_TYPES: DEFAULT_TYPES,
-  isSingles: isSingles, fmt: fmt, fmtLabel: fmtLabel, assignPools: assignPools, poolsOf: poolsOf,
+  isSingles: isSingles, fmt: fmt, fmtLabel: fmtLabel, assignPools: assignPools, poolsOf: poolsOf, poolRepeat: poolRepeat,
   build: build, gameIds: gameIds, standings: standings, mixPlan: mixPlan, mixGenerate: mixGenerate,
   autoOrder: autoOrder, orderKeys: orderKeys, master: master, estMin: estMin, courtsOf: courtsOf, seqOf: seqOf, evCourts: evCourts, seeds: seeds
 };
