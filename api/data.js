@@ -272,18 +272,22 @@ function linkPlayers(db) {
     r.pids = ps.map((n, i) => { const p = resolve(n, Array.isArray(r.pids) ? r.pids[i] : ""); return p ? p.id : ""; });
   });
 }
-// Fills empty contact details from signed waivers, newest first. Never overwrites.
-function fillFromWaivers(db, onlyPlayer) {
-  const byName = new Map((db.players || []).map(p => [normName(p.name), p]));
-  const ws = [];
-  for (const t of db.tournaments || []) for (const w of t.waivers || []) if (w && !w.paper) ws.push(w);
-  ws.sort((x, y) => (y.at || 0) - (x.at || 0));
-  for (const w of ws) {
-    const p = byName.get(normName(w.player)); if (!p || (onlyPlayer && p !== onlyPlayer)) continue;
-    if (!p.email && w.email) p.email = w.email;
-    if (!p.phone && w.phone) p.phone = w.phone;
-    if (!p.ecName && w.ecName) { p.ecName = w.ecName; if (!p.ecPhone && w.ecPhone) p.ecPhone = w.ecPhone; }
+// Contact details are never copied from waivers automatically: a waiver can carry
+// someone else's details (a wrong name picked, a phone's auto-fill). Organizers see
+// each player's waiver details on the player's page and choose what to keep.
+// This finds details that match any waiver's, for the one-time clean-up of the
+// copies an earlier version made.
+const WAIVER_FIELDS = ["email", "phone", "ecName", "ecPhone"];
+function clearWaiverCopies(db) {
+  const seen = {}; WAIVER_FIELDS.forEach(k => { seen[k] = new Set(); });
+  for (const t of db.tournaments || []) for (const w of t.waivers || []) if (w) WAIVER_FIELDS.forEach(k => { if (w[k]) seen[k].add(String(w[k]).trim().toLowerCase()); });
+  let players = 0, fields = 0;
+  for (const p of db.players || []) {
+    let hit = false;
+    WAIVER_FIELDS.forEach(k => { if (p[k] && seen[k].has(String(p[k]).trim().toLowerCase())) { delete p[k]; fields++; hit = true; } });
+    if (hit) players++;
   }
+  return { players, fields };
 }
 // Every place a player's name is written gets the target's name: teams and waitlists
 // (by id), automatic team names, byes, mixer schedules and waivers (by any spelling used).
@@ -342,7 +346,7 @@ async function readDb(space) {
   if (db.v !== 3) { upgrade(db); await writeDb(db); }
   // A club without a player list yet gets one built from its tournaments.
   if (space.org && !Array.isArray(db.players)) {
-    linkPlayers(db); fillFromWaivers(db);
+    linkPlayers(db);
     if (!READ_ONLY) await writeDb(db);
   }
   return { db, t: Number(BASE.get(db).stamp) || 0 };
@@ -440,7 +444,9 @@ const isOrganizerCode = (space, pin) => space.org ? passMatches(space.rec && spa
 const clampScore = n => Math.max(0, Math.min(99, parseInt(n, 10) || 0));
 const clean = (s, max) => String(s == null ? "" : s).slice(0, max).trim();
 const slug = s => clean(s, 40).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "event";
-const rid = p => p + Date.now().toString(36).slice(-4) + Math.random().toString(36).slice(2, 5);
+// Ids: a time part and 8 random characters (from the crypto source), so records
+// created in the same instant never share an id.
+const rid = p => p + Date.now().toString(36).slice(-4) + crypto.randomBytes(6).toString("base64").replace(/[^a-z0-9]/gi, "").toLowerCase().padEnd(8, "0").slice(0, 8);
 
 function sanitizeEvent(body, existing, requireTeamName) {
   const mixer = body.format === "mixer";
@@ -769,7 +775,7 @@ async function handleOrgAdmin(req, res, body, attempt) {
     const clash = (copy.tournaments || []).find(t => t.scorePin && passMatches(rec.pass, String(t.scorePin)));
     if (clash) return res.status(409).json({ error: "\u201c" + clash.name + "\u201d has a results passcode equal to this club\u2019s organizer passcode. Change the club\u2019s passcode first; nothing was copied." });
     copy.copiedFromOriginal = new Date().toISOString();
-    linkPlayers(copy); fillFromWaivers(copy);
+    linkPlayers(copy);
     BASE.set(copy, { space: sp, stamp: null });
     await writeDb(copy);
     await kv(["SET", MOVED_KEY, rec.slug]);
@@ -870,7 +876,7 @@ async function handlePost(space, req, res, body, attempt) {
     }
 
     // ---- club player master list (organizers) ----------------------------------------
-    if (a === "playerAdd" || a === "playerUpdate" || a === "playerMerge" || a === "playerDelete" || a === "playerNotDup") {
+    if (a === "playerAdd" || a === "playerUpdate" || a === "playerMerge" || a === "playerDelete" || a === "playerNotDup" || a === "playerClearWaiverCopies") {
       if (!space.org) return res.status(409).json({ error: "player lists belong to clubs" });
       linkPlayers(db);
       const P = db.players, byId = id => P.find(p => p.id === clean(id, 24));
@@ -911,6 +917,10 @@ async function handlePost(space, req, res, body, attempt) {
         if (used) return res.status(409).json({ error: "this player is on a team \u2014 merge them into another player instead" });
         db.players = P.filter(x => x !== p);
         db.notDup = (db.notDup || []).filter(k => !k.split("|").includes(p.id));
+      } else if (a === "playerClearWaiverCopies") {
+        const r = clearWaiverCopies(db);
+        const t = await writeDb(db);
+        return res.status(200).json({ t, db: pub(db, isAdmin), cleared: r });
       } else {
         const x = byId(body.id), y = byId(body.into); if (!x || !y) return res.status(404).json({ error: "no such player" });
         const key = [x.id, y.id].sort().join("|");
@@ -975,7 +985,7 @@ async function handlePost(space, req, res, body, attempt) {
           ip: String(req.headers["x-forwarded-for"] || "").split(",")[0].trim().slice(0, 45),
           ua: String(req.headers["user-agent"] || "").slice(0, 160)
         });
-        if (space.org) { linkPlayers(db); const pl = (db.players || []).find(p => normName(p.name) === normName(hit)); if (pl) fillFromWaivers(db, pl); }
+
       } else if (a === "waiverPaper") {
         if (!prev) tour.waivers.push({ id: rid("wv"), player: hit, paper: true, at: Date.now() });
       } else {
