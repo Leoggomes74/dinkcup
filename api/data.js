@@ -406,7 +406,7 @@ async function readOrgs() {
 }
 const writeOrgs = reg => writeRecord(reg, ORGS_KEY, ORGS_STAMP, "dc:orgs:backup:");
 const orgPublic = o => ({ slug: o.slug, name: o.name, city: o.city || "", state: o.state || "" });
-const orgForAdmin = o => ({ ...orgPublic(o), listed: o.listed !== false, hasPasscode: !!o.pass, created: o.created || "" });
+const orgForAdmin = o => ({ ...orgPublic(o), listed: o.listed !== false, disabled: !!o.disabled, hasPasscode: !!o.pass, created: o.created || "" });
 
 // ---- passcodes ----------------------------------------------------------------
 // Organization passcodes are stored only as a salted scrypt hash. A small
@@ -516,6 +516,9 @@ function sanitizeTournament(body, existing, organizerCode) {
     requireTeamName,
     waiverOn: body.waiverOn !== false,
     waiverText: String(body.waiverText == null ? (existing ? existing.waiverText || "" : "") : body.waiverText).slice(0, 12000).trim(),
+    // Set when the club's waiver was locked in at the first signature; kept while the text is unchanged.
+    waiverFromClub: !!(existing && existing.waiverFromClub && existing.waiverText &&
+      String(body.waiverText == null ? existing.waiverText : body.waiverText).slice(0, 12000).trim() === existing.waiverText),
     waivers: existing ? existing.waivers || [] : [],
     order: Array.isArray(body.order) ? body.order.slice(0, 600).map(k => clean(k, 60)) : (existing ? existing.order || [] : []),
     courtCount: Math.max(0, Math.min(12, parseInt(body.courtCount, 10) || 0)),
@@ -609,6 +612,15 @@ async function resolveSpace(req, res, body) {
   const reg = await readOrgs();
   const rec = reg.orgs.find(o => o.slug === slugIn);
   if (!rec) { res.status(404).json({ error: "No such club" }); return null; }
+  // A disabled club opens only with the DinkCup administrator passcode. Wrong
+  // tries count against the same limits as every other passcode.
+  if (rec.disabled) {
+    const pin = String((req.method === "GET" ? req.headers["x-pin"] : body && body.pin) || "").slice(0, 16);
+    const g = pin ? await judgeAdmin(req, pin) : { ok: false, limited: false };
+    if (g.limited) { res.status(429).json(TOO_MANY); return null; }
+    if (!g.ok && pin && req.method !== "GET") { res.status(401).json({ error: "bad passcode" }); return null; }
+    if (!g.ok) { res.status(403).json({ error: "This club is not available right now.", disabled: true }); return null; }
+  }
   return orgSpace(rec);
 }
 
@@ -619,7 +631,7 @@ export default async function (req, res) {
       // The public list of organizations, for the landing page.
       if (queryFlag(req, "orgs")) {
         const reg = await readOrgs();
-        return res.status(200).json({ orgs: reg.orgs.filter(o => o.listed !== false).map(orgPublic).sort((a, b) => a.name.localeCompare(b.name)) });
+        return res.status(200).json({ orgs: reg.orgs.filter(o => o.listed !== false && !o.disabled).map(orgPublic).sort((a, b) => a.name.localeCompare(b.name)) });
       }
       const space = await resolveSpace(req, res, null);
       if (!space) return;
@@ -668,7 +680,7 @@ export default async function (req, res) {
 // ---- DinkCup administrator actions (organizations) ------------------------------
 // Only the DINKCUP_ADMIN_PASSCODE may use these. Wrong guesses count against the
 // same per-device limit as every other passcode, plus their own daily total.
-const ORG_ACTIONS = new Set(["orgCheck", "orgList", "orgCreate", "orgUpdate", "orgSetPasscode", "orgCopyLegacy"]);
+const ORG_ACTIONS = new Set(["orgCheck", "orgList", "orgCreate", "orgUpdate", "orgSetPasscode", "orgCopyLegacy", "orgDelete"]);
 const ADMIN_FAIL_ALL = "dc:fail:admin";
 async function judgeAdmin(req, pin) {
   if (!pin) return { ok: false, limited: false };
@@ -738,8 +750,24 @@ async function handleOrgAdmin(req, res, body, attempt) {
     if (body.city != null) rec.city = clean(body.city, 60);
     if (body.state != null) rec.state = clean(body.state, 40);
     if (body.listed != null) rec.listed = !!body.listed;
+    if (body.disabled != null) { if (body.disabled) rec.disabled = new Date().toISOString(); else delete rec.disabled; }
     await writeOrgs(reg);
     return res.status(200).json({ ok: true, org: orgForAdmin(rec), orgs: list() });
+  }
+  if (a === "orgDelete") {
+    // Removes the club and everything filed under it: its data, save stamp,
+    // backups and counters. Permanent. The administrator types the link name.
+    if (clean(body.confirm, 60).toLowerCase() !== rec.slug) return res.status(400).json({ error: "Type the club\u2019s link name exactly to confirm." });
+    if ((await kv(["GET", MOVED_KEY])) === rec.slug) return res.status(409).json({ error: "This club holds the original Hills of Minneola data and the old address forwards to it, so it can\u2019t be deleted here." });
+    const keys = []; let cursor = "0";
+    do {
+      const r = await kv(["SCAN", cursor, "MATCH", "org:" + rec.slug + ":*", "COUNT", "500"]);
+      cursor = String(r[0]); keys.push(...(r[1] || []));
+    } while (cursor !== "0" && keys.length < 100000);
+    for (let i = 0; i < keys.length; i += 200) await kv(["DEL", ...keys.slice(i, i + 200)]);
+    reg.orgs = reg.orgs.filter(o => o !== rec);
+    await writeOrgs(reg);
+    return res.status(200).json({ ok: true, deleted: rec.slug, keys: keys.length, orgs: list() });
   }
   if (a === "orgSetPasscode") {
     const pe = badPass(passIn); if (pe) return res.status(400).json({ error: pe });
@@ -877,6 +905,16 @@ async function handlePost(space, req, res, body, attempt) {
       return res.status(200).json({ t, db: pub(db, isAdmin), id: newId });
     }
 
+    // ---- club waiver template (organizers) ---------------------------------------------
+    // The text every tournament of the club uses unless the tournament has its own.
+    // "" means the app's standard waiver.
+    if (a === "clubWaiver") {
+      if (!space.org) return res.status(409).json({ error: "waiver templates belong to clubs" });
+      db.waiverTemplate = String(body.text == null ? "" : body.text).slice(0, 12000).trim();
+      const t = await writeDb(db);
+      return res.status(200).json({ t, db: pub(db, isAdmin) });
+    }
+
     // ---- club player master list (organizers) ----------------------------------------
     if (a === "playerAdd" || a === "playerUpdate" || a === "playerMerge" || a === "playerDelete" || a === "playerNotDup" || a === "playerClearWaiverCopies") {
       if (!space.org) return res.status(409).json({ error: "player lists belong to clubs" });
@@ -971,6 +1009,9 @@ async function handlePost(space, req, res, body, attempt) {
       if (!hit) return res.status(409).json({ error: "that player is not registered in this tournament" });
       const prev = tour.waivers.find(w => lower(w.player) === want);
       if (a === "signWaiver") {
+        // The first signature locks the club's waiver into the tournament, so a later
+        // change to the club's template never changes what players already signed.
+        if (space.org && !tour.waiverText && db.waiverTemplate) { tour.waiverText = db.waiverTemplate; tour.waiverFromClub = true; }
         if (tour.waiverOn === false) return res.status(409).json({ error: "this tournament does not use a waiver" });
         if (prev && !isAdmin) return res.status(409).json({ error: "this player has already signed \u2014 ask the director to reset it" });
         const minor = !!body.minor, sig = clean(body.sig, 60), guardian = minor ? clean(body.guardian, 60) : "";
