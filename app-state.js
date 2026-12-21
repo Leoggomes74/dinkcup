@@ -647,7 +647,8 @@ document.addEventListener("click", function (e) {
   if (act === "qualpick") { S.qualPick = val; return render(); }
   if (act === "elimview") { S.elimView = val; return render(); }
   if (act === "renumber") {
-    var tr = (S.db.tournaments || []).filter(function (x) { return x.id === (S.form && S.form.id); })[0];
+    // From Edit setup (the form's tournament) or from the Order tab (the open tournament).
+    var tr = (S.db.tournaments || []).filter(function (x) { return x.id === (S.form ? S.form.id : S.tourId); })[0];
     if (!tr) return;
     return needPin(function () {
       var map = {};

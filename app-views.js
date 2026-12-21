@@ -710,6 +710,7 @@ function viewHelp() {
   h += sec("Organizers · during the event", '<ul class="hlplist">' +
     '<li><b>Running order</b> — on the Order tab, move a game up or down (it stays within its day and stage), or tap <b>Rebuild automatic order</b> to plan it again; games already played or on court stay at the top. Under the button you\u2019ll see the <b>estimated playing time</b> and how many pool games are still back to back, which also updates after a manual move.</li>' +
     '<li><b>Courts</b> — tap a game’s court chip to pick another court or go back to automatic. Courts not assigned to that division are greyed out.</li>' +
+    '<li><b>Game numbers</b> — after moving games or rebuilding the order, tap <b>Renumber games to match this order</b> on the Order tab so games are numbered 1, 2, 3\u2026 in the running order. It shows only when the numbers no longer match.</li>' +
     '<li><b>Printable score sheets</b> — from the Order tab.</li>' +
     '<li><b>Waiver records</b> — from the ⋯ menu or the Teams tab. See who hasn’t signed, every signature with contact and emergency details, and the date and time. Mark <b>Paper</b> for a paper waiver signed at the desk, or <b>Reset</b> to let a player sign again. <b>Copy link</b>, <b>Download CSV</b> or <b>Print</b>.</li>' +
     '<li><b>Teams &amp; players by division</b> — from the ⋯ menu (or <b>Printable team list</b> on the Teams tab), grouped by division and pool with waiver status.</li>' +
@@ -863,6 +864,12 @@ function tabSched(t, cur, v) {
       (hrs ? hrs + ' h ' : '') + mins + ' min, using typical game lengths. ' +
       (b2b ? b2b + ' pool game' + (b2b === 1 ? '' : 's') + ' still back to back.' : 'No pool games back to back.') + '</div>';
   }
+  // Game numbers: renumber right here after moving games, instead of going to Edit setup.
+  var outOfStep = full.some(function (r, i) { return r.m.no !== i + 1; });
+  if (full.length) h += outOfStep
+    ? '<button class="fbtn wide" data-act="renumber">Renumber games to match this order</button>' +
+      '<div class="fnote">Game numbers no longer follow this running order. Renumbering sets them 1, 2, 3\u2026 across the whole tournament in this order (organizer passcode).</div>'
+    : '<div class="fnote">\u2713 Game numbers follow this running order.</div>';
   h += '<button class="fbtn ghost wide" data-act="openprint">⎙ Printable score sheets</button>';
   var findTeam = function (evTeams, name) { return (evTeams || []).filter(function (x) { return x.name === name; })[0]; };
   list.forEach(function (r) {
