@@ -18,6 +18,14 @@ var DC = (function () {
   try { rootMode = localStorage.getItem("dc.root") || ""; } catch (e) {}
   // Tidy the address (capitals, trailing slash) without reloading.
   if (admin && location.pathname !== "/admin") { try { history.replaceState(null, "", "/admin"); } catch (e) {} }
+  // dinkcup.com on its own goes straight to the club this phone opened last.
+  // "/?clubs" (the "All clubs" links) always shows the list.
+  var leaving = false;
+  if (!org && !admin && path === "" && !location.search) {
+    var last = "";
+    try { last = localStorage.getItem("dc.lastClub") || ""; } catch (e) {}
+    if (/^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/.test(last) && last !== "admin") { leaving = true; location.replace("/" + last); }
+  }
   if (org && location.pathname !== "/" + org) { try { history.replaceState(null, "", "/" + org + location.search + location.hash); } catch (e) {} }
   return {
     org: org,                 // link name, or null on "/"
@@ -27,6 +35,7 @@ var DC = (function () {
     // On "/" the choice waits for the server; a cached answer is used meanwhile.
     mode: admin ? "admin" : org ? "org" : (rootMode === "landing" ? "landing" : rootMode === "legacy" ? "legacy" : "deciding"),
     notFound: false,
+    leaving: leaving,         // on our way to the last club; draw nothing
     orgs: null, orgsErr: false, q: ""
   };
 })();
@@ -42,7 +51,7 @@ function dcApi(extra) {
 function dcSetOrg(o) {
   if (!o || !DC.org) return;
   DC.name = o.name || DC.name; DC.city = o.city || ""; DC.state = o.state || "";
-  try { localStorage.setItem("dc." + DC.org + ".name", DC.name); } catch (e) {}
+  try { localStorage.setItem("dc." + DC.org + ".name", DC.name); localStorage.setItem("dc.lastClub", DC.org); } catch (e) {}
   dcTitle();
 }
 // Browser tab title. Every DinkCup page ends with "DinkCup Tournament"; the
@@ -110,9 +119,10 @@ function viewLanding() {
   return h;
 }
 function viewOrgNotFound() {
+  try { if (localStorage.getItem("dc.lastClub") === DC.org) localStorage.removeItem("dc.lastClub"); } catch (e) {}
   return '<div class="hd"><div class="hdmain"><h1>Not found</h1><div class="sub">DinkCup</div></div></div>' +
     '<div class="empty">There’s no club at <b>/' + escDC(DC.org) + '</b>. Check the link, or choose from the list.</div>' +
-    '<a class="cta" href="/">See all clubs</a>';
+    '<a class="cta" href="/?clubs">See all clubs</a>';
 }
 function renderDC() {
   if (DC.mode === "admin") return renderAdmin();

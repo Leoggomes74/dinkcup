@@ -74,7 +74,7 @@ function viewAdmSignIn() {
     '<div class="fsec"><label for="admpin">Administrator passcode</label>' +
     '<input type="password" id="admpin" inputmode="numeric" autocomplete="current-password" maxlength="12"></div>' +
     '<button class="fbtn wide" type="submit"' + (ADM.busy ? ' disabled' : '') + '>' + (ADM.busy ? 'Checking…' : 'Sign in') + '</button></form>' +
-    '<a class="dcfoot" href="/">‹ Back to DinkCup</a>';
+    '<a class="dcfoot" href="/?clubs">‹ Back to DinkCup</a>';
 }
 function viewAdmList() {
   var h = admHead("Clubs", "DinkCup administrator", false) + admNotes();
@@ -101,7 +101,7 @@ function viewAdmList() {
     h += '<div class="empty small">The original Hills of Minneola data (the site before clubs) holds ' + ADM.original.tournaments +
       ' tournament' + (ADM.original.tournaments === 1 ? '' : 's') + '. It is kept as it is; copying it into a club only reads it.</div>';
   }
-  h += '<a class="dcfoot" href="/">See the public list ›</a>';
+  h += '<a class="dcfoot" href="/?clubs">See the public list ›</a>';
   return h;
 }
 function viewAdmNew() {

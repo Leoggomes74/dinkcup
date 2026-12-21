@@ -222,6 +222,8 @@ On every screen people see, an organization is called a **club** ("Find your clu
   exists**. Until then `/` is the original Hills site, exactly as before, so uploading
   these pages early changes nothing for visitors.
 - An unknown link name shows "Not found" with a button to the list.
+- Each phone remembers the last club it opened: plain `dinkcup.com` goes straight there.
+  `dinkcup.com/?clubs` (the "All clubs on DinkCup" link) always shows the list.
 - `app-org.js` holds the organization and landing-page code.
 
 **Administrator screens: `/admin`**
@@ -270,6 +272,26 @@ Organization actions (POST `/api/data`, `pin` = administrator passcode):
 | `orgCopyLegacy` | copies the original store into an organization that has no data yet; the original is only read. Returns both counts side by side (`same: true` when they match) |
 
 Public: `GET /api/data?orgs=1` lists the listed organizations (name, link name, city, state).
+
+## Club players (Player Master)
+
+Each club keeps one list of its players (`players` in the club's data).
+
+- **Linking:** every save of a club links each name on a team or waitlist to a player record
+  (`team.pids[i]` belongs to `team.players[i]`), matched ignoring capitals, accents and
+  punctuation. A new name creates a record. New registrations and waitlist sign-ups are saved
+  with the club's spelling of a matching name; past tournaments keep the spelling they had.
+- **First open:** a club without a list gets one built from all its tournaments, with email,
+  phone and emergency contact filled from signed waivers (newest first, never overwriting).
+- **Privacy:** the public data has names only; email, phone, emergency contact and rating are
+  sent only with the organizer passcode.
+- **Organizer actions:** `playerAdd`, `playerUpdate` (renaming changes the name on teams,
+  waitlists, automatic team names, byes, mixer schedules and waivers), `playerMerge`
+  (same, then removes the merged player and keeps contact details from both), `playerDelete`
+  (only players on no team), `playerNotDup` (hides a pair from the duplicate review).
+- **Screen:** Home → Club players (shown only after the organizer passcode has been entered): search, add, edit, history, merge,
+  possible duplicates. Name boxes in registration, the waitlist and team editing suggest club names.
+- Waivers are still signed once per tournament.
 
 ## API
 

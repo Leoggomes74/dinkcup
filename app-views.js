@@ -56,6 +56,8 @@ function viewHome() {
     .sort(function (x, y) { var kx = (x.date || "") + (x.time || ""), ky = (y.date || "") + (y.time || ""); return ky < kx ? -1 : ky > kx ? 1 : (y.createdAt || 0) - (x.createdAt || 0); });
   var h = masthead(DC.org && DC.name ? esc(DC.name) : "Pickleball<br>Tournaments", dcHomeSub(), false);
   h += '<button class="cta" data-act="new">+ Create tournament</button>';
+  // Shown only once an organizer has signed in (any organizer action asks for the passcode).
+  if (DC.org && S.unlocked && !S.scorer) h += '<button class="cta ghost" data-pact="open">Club players</button>';
   h += '<button class="cta ghost" data-act="openhelp">❓ How to use this app</button>';
   if (!live.length) {
     h += S.sync === "loading" && DC.org ? '<div class="empty">Loading tournaments\u2026</div>'
@@ -106,7 +108,7 @@ function viewHome() {
     });
   }
   h += '</div>';
-  if (DC.org) h += '<a class="dcfoot" href="/">All clubs on <b>DinkCup</b> \u203a</a>';
+  if (DC.org) h += '<a class="dcfoot" href="/?clubs">All clubs on <b>DinkCup</b> \u203a</a>';
   h += '<div class="pad"></div>';
   return h;
 }
@@ -615,6 +617,10 @@ function viewHelp() {
   if (DC.org) h += sec("Your club", '<p>This is <b>' + esc(DC.name || "your club") + '</b> on DinkCup. Its own link is <b>' + esc(location.host + "/" + DC.org) + '</b> \u2014 bookmark it or share it with players. Other clubs and communities use DinkCup too; their tournaments, players and passcodes are completely separate.</p>' +
     '<p>To see every club, open <b>All clubs on DinkCup</b> at the bottom of the home screen (or go to <b>' + esc(location.host) + '</b>). Some clubs aren\u2019t listed there; you reach them only by their link.</p>' +
     '<p>Passcodes belong to one club. Your club\u2019s organizer passcode doesn\u2019t work anywhere else, and your phone keeps it only for this club.</p>');
+  if (DC.org) h += sec("Club players (organizers)", '<p>Every club keeps one list of its players. Once you have entered the organizer passcode (for example by tapping <b>+ Create tournament</b> or a tournament\u2019s <b>\u22ef</b> menu), a <b>Club players</b> button appears on the home screen. Players never see it.</p>' +
+    '<p>Players are added automatically when they register, join a waitlist or are put on a team. Names are matched ignoring capitals and accents, so \u201cJos\u00e9 Castillo\u201d and \u201cjose castillo\u201d are one player. When registering, players see matching names as they type; picking one keeps the spelling consistent.</p>' +
+    '<p>For each player you can keep email, phone, an emergency contact and a skill rating (1.0 to 8.0). Only organizers see these. Signing a waiver fills in any details still empty, but never replaces what you typed.</p>' +
+    '<p><b>Possible duplicates</b> (for example \u201cSandra\u201d and \u201cSandra Hernandez\u201d) are listed at the top: <b>Keep</b> one name and everything moves to it, including teams, waitlists, waivers and past results, or tap <b>Not the same</b>. Renaming a player changes the name everywhere too. Players who are on a team can\u2019t be deleted; merge them instead.</p>');
   h += sec("Finding your tournament", '<p>The home screen lists every open tournament. Tap one to open it. Past tournaments are under <b>Archived</b>, newest first.</p>' +
     '<p>Each tournament can have its own <b>theme</b>, so its pages may look different (holiday colors, snow in the header…). The home screen always uses the standard look.</p>' +
     '<p>If a tournament has more than one division (e.g. Men’s Doubles and Mixed), the chips at the top switch between them. Most tabs can also show <b>All divisions</b> at once.</p>');
@@ -1679,12 +1685,14 @@ function render() {
   else if (S.screen === "types") h = viewTypes();
   else if (S.screen === "dirs") h = viewDirs();
   else if (S.screen === "themes") h = viewThemes();
+  else if (S.screen === "players") h = viewPlayers();
   else if (S.screen === "new" || S.screen === "edit") h = S.form ? viewForm() : viewHome();
   else h = viewEvent();
   h += sheet() + teamSheet() + courtSheet() + qualSheet() + gate() + confirmBox();
   if (S.toast) h += '<div class="toast"><span>' + esc(S.toast) + '</span></div>';
   applyTheme(currentTheme());
   document.getElementById("app").innerHTML = h;
+  plSuggest(document.getElementById("app"));
   dcTitle();
   if (S.screen === "invite") {
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(drawInvite);

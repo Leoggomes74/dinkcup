@@ -1011,7 +1011,8 @@ function dcCheckRoot() {
   });
 }
 dcTitle();
-if (DC.mode === "admin") renderAdmin();
+if (DC.leaving) { /* going to the last club */ }
+else if (DC.mode === "admin") renderAdmin();
 else if (DC.mode === "org") startApp();
 else if (DC.mode === "legacy") { startApp(); dcCheckRoot(); }
 else { renderDC(); dcCheckRoot(); }

@@ -1,0 +1,231 @@
+// Club players (Player Master) — organizers only.
+// The list is built and kept linked by the server: every team's players are
+// matched to a club player by name. Here organizers review it: contact details,
+// skill rating, possible duplicates to merge, and each player's history.
+var PL = { q: "", edit: null, draft: null, into: "", dupOpen: false, confirm: null };
+function plConfirm(title, msg, ok, fn) { PL.confirm = { title: title, msg: msg, ok: ok, fn: fn }; render(); }
+function plConfirmHtml() {
+  var c = PL.confirm; if (!c) return "";
+  return '<div class="back2" data-pact="cno" data-back="1"><div class="sheet">' +
+    '<div class="h"><b>' + esc(c.title) + '</b><button data-pact="cno">CLOSE</button></div>' +
+    '<div class="msg">' + esc(c.msg) + '</div>' +
+    '<div class="acts"><button class="lv" data-pact="cno">Cancel</button><button class="fn danger" data-pact="cok">' + esc(c.ok) + '</button></div></div></div>';
+}
+
+function plNorm(s) {
+  return String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+}
+function plList() { return (S.db && Array.isArray(S.db.players) ? S.db.players : []).slice().sort(function (a, b) { return a.name.localeCompare(b.name); }); }
+function plById(id) { return plList().filter(function (p) { return p.id === id; })[0] || null; }
+
+// Where each player has played: tournaments, divisions and the latest date.
+function plHistory() {
+  var out = {};
+  (S.db.tournaments || []).forEach(function (t) {
+    (t.events || []).forEach(function (e) {
+      [].concat(e.teams || [], e.waitlist || []).forEach(function (r) {
+        (r.pids || []).forEach(function (id) {
+          if (!id) return;
+          var o = out[id] || (out[id] = { tours: {}, rows: [], last: "" });
+          if (!o.tours[t.id]) o.tours[t.id] = true;
+          o.rows.push({ t: t.name, d: typeName(e.eventTypeId), team: r.name, date: t.date || "", wait: (e.waitlist || []).indexOf(r) >= 0 });
+          if ((t.date || "") > o.last) o.last = t.date || "";
+        });
+      });
+    });
+  });
+  return out;
+}
+
+// Possible duplicates: same first name where one name is shorter or uses an
+// initial ("Sandra" / "Sandra H." / "Sandra Hernandez"), or names one or two
+// letters apart with the same first letter ("Giorgina" / "Giogirna"). Pairs marked "not the same" stay hidden.
+function plLev(a, b) {
+  if (Math.abs(a.length - b.length) > 2) return 3;
+  var prev = [], cur, i, j;
+  for (j = 0; j <= b.length; j++) prev[j] = j;
+  for (i = 1; i <= a.length; i++) {
+    cur = [i];
+    for (j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return prev[b.length];
+}
+function plSimilar(a, b) {
+  var x = plNorm(a), y = plNorm(b);
+  if (!x || !y || x === y) return !!x && x === y;
+  var tx = x.split(" "), ty = y.split(" ");
+  if (tx[0] === ty[0]) {
+    if (tx.length === 1 || ty.length === 1) return true;
+    var s1 = tx[1], s2 = ty[1];
+    if ((s1.length === 1 && s2.charAt(0) === s1) || (s2.length === 1 && s1.charAt(0) === s2)) return true;
+  }
+  return x.charAt(0) === y.charAt(0) && Math.min(x.length, y.length) >= 5 && plLev(x, y) <= 2;
+}
+function plDuplicates() {
+  var list = plList(), skip = {}, out = [];
+  (S.db.notDup || []).forEach(function (k) { skip[k] = true; });
+  for (var i = 0; i < list.length; i++) for (var j = i + 1; j < list.length; j++) {
+    var a = list[i], b = list[j];
+    if (skip[[a.id, b.id].sort().join("|")]) continue;
+    if (plSimilar(a.name, b.name)) out.push([a, b]);
+  }
+  return out;
+}
+
+function plRow(p, hist) {
+  var h = hist[p.id], n = h ? Object.keys(h.tours).length : 0;
+  var bits = [];
+  bits.push(n ? n + (n === 1 ? " tournament" : " tournaments") + (h.last ? " \u00b7 last " + fmtDate(h.last) : "") : "No tournaments yet");
+  return '<button class="plrow" data-pact="edit" data-id="' + esc(p.id) + '">' +
+    '<span class="plname">' + esc(p.name) + '</span>' +
+    (p.rating ? '<span class="chip ev">' + esc(p.rating) + '</span>' : '') +
+    '<span class="plmeta">' + esc(bits.join("")) + (p.email || p.phone ? ' \u00b7 contact on file' : '') + '</span></button>';
+}
+function fmtDate(d) {
+  var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(d || ""); if (!m) return d || "";
+  return ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][+m[2] - 1] + " " + (+m[3]) + ", " + m[1];
+}
+function plListHtml() {
+  var q = plNorm(PL.q), hist = plHistory();
+  var list = plList().filter(function (p) { return !q || plNorm(p.name + " " + (p.email || "") + " " + (p.phone || "")).indexOf(q) >= 0; });
+  if (!list.length) return '<div class="empty small">' + (q ? 'No player matches \u201c' + esc(PL.q.trim()) + '\u201d.' : 'No players yet. They are added automatically when people register or are put on a team.') + '</div>';
+  return list.map(function (p) { return plRow(p, hist); }).join("");
+}
+
+function viewPlayers() {
+  return (PL.edit ? viewPlayerEdit() : viewPlayerList()) + plConfirmHtml();
+}
+function viewPlayerList() {
+  var list = plList(), dups = plDuplicates();
+  var h = masthead("Club players", esc(DC.name || "Club") + " \u00b7 organizers only", true);
+  h += '<div class="fnote top">Everyone who has played or registered in this club. Players are added automatically when they register or are put on a team; names are matched ignoring capitals and accents. Contact details and ratings are seen only by organizers.</div>';
+  if (dups.length) {
+    h += '<div class="pldups"><button class="pldhead" data-pact="dups">' + dups.length + ' possible duplicate' + (dups.length === 1 ? '' : 's') + ' to review <span>' + (PL.dupOpen ? '\u25b4' : '\u25be') + '</span></button>';
+    if (PL.dupOpen) {
+      h += '<div class="fnote">Merging keeps one name everywhere: teams, waitlists, waivers and past results. Contact details from both are kept.</div>';
+      dups.slice(0, 25).forEach(function (d) {
+        h += '<div class="pldup"><div class="pldnames"><b>' + esc(d[0].name) + '</b> <span>and</span> <b>' + esc(d[1].name) + '</b></div>' +
+          '<div class="pldacts"><button class="tbtn go" data-pact="keep" data-id="' + esc(d[1].id) + '" data-into="' + esc(d[0].id) + '">Keep \u201c' + esc(d[0].name) + '\u201d</button>' +
+          '<button class="tbtn go" data-pact="keep" data-id="' + esc(d[0].id) + '" data-into="' + esc(d[1].id) + '">Keep \u201c' + esc(d[1].name) + '\u201d</button>' +
+          '<button class="tbtn" data-pact="notdup" data-id="' + esc(d[0].id) + '" data-into="' + esc(d[1].id) + '">Not the same</button></div></div>';
+      });
+      if (dups.length > 25) h += '<div class="empty small">' + (dups.length - 25) + ' more after these.</div>';
+    }
+    h += '</div>';
+  }
+  h += '<button class="cta" data-pact="new">+ Add player</button>';
+  h += '<div class="fsec orgsearch"><label for="plq">Find a player</label><input type="search" id="plq" data-plq="1" autocomplete="off" placeholder="Name, email or phone" value="' + esc(PL.q) + '"></div>';
+  h += '<div class="lbl">' + list.length + ' player' + (list.length === 1 ? '' : 's') + '</div><div id="pllist">' + plListHtml() + '</div><div class="pad"></div>';
+  return h;
+}
+
+function plField(key, label, type, extra) {
+  var v = PL.draft[key] || "";
+  return '<div class="fsec"><label for="pf' + key + '">' + label + '</label><input type="' + (type || "text") + '" id="pf' + key + '" data-pf="' + key + '" value="' + esc(v) + '"' + (extra || "") + '></div>';
+}
+function viewPlayerEdit() {
+  var isNew = PL.edit === "new", p = isNew ? null : plById(PL.edit);
+  if (!isNew && !p) { PL.edit = null; return viewPlayerList(); }
+  var h = masthead(isNew ? "New player" : esc(p.name), "Club players \u00b7 organizers only", true);
+  h += '<button class="tbtn" style="margin:12px 16px 0" data-pact="list">\u2039 All players</button>';
+  h += '<div class="admform">' +
+    plField("name", "Name", "text", ' maxlength="40" autocomplete="off"') +
+    '<div class="fsec two"><div><label for="pfemail">Email</label><input type="email" id="pfemail" data-pf="email" value="' + esc(PL.draft.email || "") + '" maxlength="80" autocomplete="off"></div>' +
+    '<div><label for="pfphone">Phone</label><input type="tel" id="pfphone" data-pf="phone" value="' + esc(PL.draft.phone || "") + '" maxlength="30" autocomplete="off"></div></div>' +
+    '<div class="fsec two"><div><label for="pfecName">Emergency contact</label><input type="text" id="pfecName" data-pf="ecName" value="' + esc(PL.draft.ecName || "") + '" maxlength="60" autocomplete="off"></div>' +
+    '<div><label for="pfecPhone">Emergency phone</label><input type="tel" id="pfecPhone" data-pf="ecPhone" value="' + esc(PL.draft.ecPhone || "") + '" maxlength="30" autocomplete="off"></div></div>' +
+    '<div class="fsec"><label for="pfrating">Skill rating</label><input type="text" id="pfrating" data-pf="rating" inputmode="decimal" value="' + esc(PL.draft.rating || "") + '" maxlength="5" placeholder="e.g. 3.5" style="max-width:140px">' +
+    '<div class="fnote">From 1.0 to 8.0. Optional.</div></div>' +
+    (isNew ? '' : '<div class="fnote">Renaming changes the name everywhere: teams, waitlists, waivers and past results. Details filled in from a waiver never replace what you type here.</div>') +
+    '<div class="facts"><button class="fbtn ghost" type="button" data-pact="list">Cancel</button><button class="fbtn" type="button" data-pact="save">' + (isNew ? 'Add player' : 'Save') + '</button></div></div>';
+  if (isNew) return h + '<div class="pad"></div>';
+
+  var hist = plHistory()[p.id];
+  h += '<div class="lbl rule">Played</div>';
+  if (!hist) h += '<div class="empty small">Not on any team yet.</div>';
+  else h += '<div class="plhist">' + hist.rows.slice().sort(function (a, b) { return (b.date || "").localeCompare(a.date || ""); }).map(function (r) {
+    return '<div><b>' + esc(r.t) + '</b><span>' + esc(r.d) + ' \u00b7 ' + esc(r.team) + (r.wait ? ' \u00b7 waitlist' : '') + (r.date ? ' \u00b7 ' + esc(fmtDate(r.date)) : '') + '</span></div>';
+  }).join("") + '</div>';
+
+  var others = plList().filter(function (x) { return x.id !== p.id; });
+  h += '<div class="lbl rule">Same person as someone else?</div>' +
+    '<div class="admform"><div class="fsec"><label for="plinto">Merge into</label><select id="plinto" data-plinto="1"><option value="">\u2014 Choose the player to keep \u2014</option>' +
+    others.map(function (x) { return '<option value="' + esc(x.id) + '"' + (PL.into === x.id ? ' selected' : '') + '>' + esc(x.name) + '</option>'; }).join("") + '</select>' +
+    '<div class="fnote">\u201c' + esc(p.name) + '\u201d disappears and everything they played moves to the player you choose.</div></div>' +
+    '<button class="fbtn ghost wide" type="button" data-pact="merge">Merge</button></div>';
+  h += '<div class="lbl rule">Remove</div><div class="admform">' +
+    (hist ? '<div class="fnote">Players who are on a team can\u2019t be deleted. Merge them into another player instead.</div>'
+      : '<button class="fbtn ghost wide danger" type="button" data-pact="delete">Delete player</button>') + '</div>';
+  return h + '<div class="pad"></div>';
+}
+
+function plOpen(id) {
+  PL.edit = id; PL.into = "";
+  var p = id && id !== "new" ? plById(id) : null;
+  PL.draft = p ? { name: p.name, email: p.email || "", phone: p.phone || "", ecName: p.ecName || "", ecPhone: p.ecPhone || "", rating: p.rating || "" } : { name: "", email: "", phone: "", ecName: "", ecPhone: "", rating: "" };
+  window.scrollTo(0, 0); render();
+}
+function plSaveCheck(d) {
+  if (!String(d.name || "").trim()) return "Give the player a name.";
+  if (d.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(d.email.trim())) return "Check the email address.";
+  if (d.rating && !/^(?:[1-7](?:\.\d{1,3})?|8(?:\.0{1,3})?)$/.test(d.rating.trim())) return "Rating must be a number from 1.0 to 8.0.";
+  return "";
+}
+
+document.addEventListener("click", function (e) {
+  var b = e.target.closest && e.target.closest("[data-pact]"); if (!b || b.disabled) return;
+  var a = b.getAttribute("data-pact"), id = b.getAttribute("data-id"), into = b.getAttribute("data-into");
+  if (a === "cno") { if (b.hasAttribute("data-back") && e.target !== b) return; PL.confirm = null; return render(); }
+  if (a === "cok") { var fn = PL.confirm && PL.confirm.fn; PL.confirm = null; render(); if (fn) fn(); return; }
+  if (a === "open") return needPin(function () { PL.edit = null; PL.q = ""; S.screen = "players"; S.tourId = null; window.scrollTo(0, 0); render(); });
+  if (a === "list") { PL.edit = null; window.scrollTo(0, 0); return render(); }
+  if (a === "dups") { PL.dupOpen = !PL.dupOpen; return render(); }
+  if (a === "new") return plOpen("new");
+  if (a === "edit") return plOpen(id);
+  if (a === "save") {
+    var d = PL.draft, bad = plSaveCheck(d); if (bad) { toast(bad, 2600); return; }
+    var body = { action: PL.edit === "new" ? "playerAdd" : "playerUpdate", id: PL.edit === "new" ? "" : PL.edit };
+    ["name", "email", "phone", "ecName", "ecPhone", "rating"].forEach(function (k) { body[k] = String(d[k] || "").trim(); });
+    return needPin(function () { post(body, PL.edit === "new" ? "Player added" : "Saved").then(function (r) { if (r) { PL.edit = null; render(); } }); });
+  }
+  if (a === "keep" || a === "merge") {
+    var from = a === "merge" ? PL.edit : id, to = a === "merge" ? PL.into : into;
+    if (!to) { toast("Choose the player to keep.", 2400); return; }
+    var fp = plById(from), tp = plById(to); if (!fp || !tp) return;
+    return plConfirm("Merge \u201c" + fp.name + "\u201d into \u201c" + tp.name + "\u201d?", "Everything \u201c" + fp.name + "\u201d played moves to \u201c" + tp.name + "\u201d, and \u201c" + fp.name + "\u201d is removed. This can\u2019t be undone.", "Merge", function () {
+      needPin(function () { post({ action: "playerMerge", id: from, into: to }, "Merged into " + tp.name).then(function (r) { if (r && a === "merge") { PL.edit = null; render(); } }); });
+    });
+  }
+  if (a === "notdup") return needPin(function () { post({ action: "playerNotDup", id: id, into: into }, "Marked as different players"); });
+  if (a === "delete") {
+    var dp = plById(PL.edit); if (!dp) return;
+    return plConfirm("Delete \u201c" + dp.name + "\u201d?", "They are removed from the club\u2019s player list.", "Delete", function () {
+      needPin(function () { post({ action: "playerDelete", id: dp.id }, "Player deleted").then(function (r) { if (r) { PL.edit = null; render(); } }); });
+    });
+  }
+});
+document.addEventListener("input", function (e) {
+  var t = e.target; if (!t || !t.getAttribute) return;
+  if (t.hasAttribute("data-plq")) { PL.q = t.value; var box = document.getElementById("pllist"); if (box) box.innerHTML = plListHtml(); return; }
+  var k = t.getAttribute("data-pf"); if (k && PL.draft) PL.draft[k] = t.value;
+});
+document.addEventListener("change", function (e) {
+  var t = e.target; if (t && t.hasAttribute && t.hasAttribute("data-plinto")) PL.into = t.value;
+});
+
+// Name suggestions: every box where a player's name is typed offers the club's
+// players (names only). Picking one keeps the spelling consistent.
+var PL_INPUTS = '[data-reg="p1"],[data-reg="p2"],[data-wl="p1"],[data-wl="p2"],[data-tform="p1"],[data-tform="p2"],[data-team$=":p:0"],[data-team$=":p:1"]';
+function plSuggest(root) {
+  if (!DC.org || !S.db || !Array.isArray(S.db.players) || !S.db.players.length) return;
+  var inputs = root.querySelectorAll(PL_INPUTS); if (!inputs.length) return;
+  var dl = document.getElementById("dcplayers");
+  if (!dl) { dl = document.createElement("datalist"); dl.id = "dcplayers"; document.body.appendChild(dl); }
+  var sig = S.db.players.length + ":" + (S.db.players[0] || {}).id;
+  if (dl.getAttribute("data-sig") !== sig) {
+    dl.innerHTML = plList().map(function (p) { return '<option value="' + esc(p.name) + '"></option>'; }).join("");
+    dl.setAttribute("data-sig", sig);
+  }
+  for (var i = 0; i < inputs.length; i++) { inputs[i].setAttribute("list", "dcplayers"); inputs[i].setAttribute("autocomplete", "off"); }
+}

@@ -335,3 +335,21 @@ a.cta{text-decoration:none}
 .admcr.h{border-top:0;background:var(--mint);font-size:10px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:var(--n7)}
 .admcr.diff{background:#f6e6e2;color:var(--red)}
 a.fbtn{text-decoration:none;display:flex;align-items:center}
+
+/* Club players (Player Master) */
+.plrow{display:grid;grid-template-columns:1fr auto;align-items:center;gap:2px 10px;width:100%;text-align:left;background:none;border:0;border-top:2px solid var(--div);padding:12px 16px;color:var(--ink);font-family:var(--f);cursor:pointer;min-height:56px}
+.plrow:hover{background:var(--tint,#e7f1e5)}
+.plrow .plname{font-size:16px;font-weight:800}
+.plrow .chip{grid-column:2;grid-row:1}
+.plrow .plmeta{grid-column:1/-1;font-size:12px;color:var(--n7)}
+.pldups{margin:12px 16px 0;border:2px solid var(--accent,#e0a92a);background:#fff8e6}
+.pldhead{display:flex;justify-content:space-between;width:100%;background:none;border:0;padding:12px 14px;font:800 14px var(--f);color:var(--ink);cursor:pointer;min-height:44px}
+.pldups .fnote{margin:0 14px 8px}
+.pldup{border-top:1px solid #f0dfb0;padding:10px 14px}
+.pldnames{font-size:14px;margin-bottom:8px}.pldnames span{color:var(--n7);margin:0 4px}
+.pldacts{display:flex;flex-wrap:wrap;gap:6px}
+.plhist{margin:0 16px}.plhist div{border-top:1px solid var(--n3);padding:9px 0;font-size:14px}.plhist div:first-child{border-top:0}
+.plhist b{display:block}.plhist span{font-size:12px;color:var(--n7)}
+.admform select{width:100%;font-size:16px;padding:11px 12px;border:2px solid var(--n3);background:#fff;color:var(--ink);min-height:46px;font-family:var(--f)}
+.fbtn.danger{color:var(--red);border-color:var(--red)}
+.fbtn.wide{width:100%}
