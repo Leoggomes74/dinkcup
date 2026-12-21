@@ -14,10 +14,13 @@ var WAIVER_DEFAULT = [
 ].join("\n\n");
 
 function waiverOn(t) { return !!t && t.waiverOn !== false; }
+// The club's standard waiver (set by its organizers), or the app's standard text.
+function clubWaiverText() { return (S.db && S.db.waiverTemplate) || WAIVER_DEFAULT; }
 function waiverText(t) {
   var fa = typeof fullAddress === "function" ? fullAddress(t) : "";
   var org = (t.director ? t.director + " and the Tournament Organization" : "the Tournament Organization");
-  return String((t && t.waiverText) || WAIVER_DEFAULT)
+  // A tournament's own text, else the club's waiver, else the standard text.
+  return String((t && t.waiverText) || clubWaiverText())
     .split("{tournament}").join(t.name || "this tournament")
     .split("{organizer}").join(org)
     .split("{venue}").join(t.address ? "the venue at " + fa : "the venue");
@@ -154,9 +157,22 @@ document.addEventListener("click", function (e) {
   var b = e.target.closest("[data-act]"); if (!b) return;
   var act = b.getAttribute("data-act"), val = b.getAttribute("data-val");
   if (!/^wv/.test(act) && act !== "togglewaiver" && act !== "waiverreset") return;
+  if (act === "wvmode") {
+    S.form.waiverMode = val;
+    if (val === "own" && !String(S.form.waiverText || "").trim()) S.form.waiverText = clubWaiverText();
+    return render();
+  }
+  if (act === "wvclub") return needPin(function () { S.cwDraft = clubWaiverText(); S.screen = "clubwaiver"; S.tourId = null; window.scrollTo(0, 0); render(); });
+  if (act === "wvclubreset") { S.cwDraft = WAIVER_DEFAULT; return render(); }
+  if (act === "wvclubsave") {
+    var txt = String(S.cwDraft || "").trim();
+    return needPin(function () {
+      post({ action: "clubWaiver", text: txt === WAIVER_DEFAULT.trim() ? "" : txt }, "Club waiver saved").then(function (d) { if (d) { S.screen = "home"; window.scrollTo(0, 0); render(); } });
+    });
+  }
   var t = tour();
   if (act === "togglewaiver") { S.form.waiverOn = !S.form.waiverOn; return render(); }
-  if (act === "waiverreset") { S.form.waiverText = WAIVER_DEFAULT; return render(); }
+  if (act === "waiverreset") { S.form.waiverText = clubWaiverText(); return render(); }
   if (act === "wvopen") return wvOpen("");
   if (act === "wvrecords") {
     if (val) S.tourId = val;
@@ -206,4 +222,23 @@ document.addEventListener("input", function (e) {
 document.addEventListener("change", function (e) {
   var el = e.target.closest("select[data-wv]"); if (!el || !S.wv) return;
   S.wv[el.getAttribute("data-wv")] = el.value;
+});
+
+
+// ---- club waiver template (organizers) ----------------------------------------------
+// The waiver every tournament of the club uses unless the tournament has its own text.
+function viewClubWaiver() {
+  var own = (S.db.tournaments || []).filter(function (t) { return t.waiverText && !t.archived; });
+  var h = masthead("Club waiver", esc(DC.name || "Club") + " \u00b7 organizers only", true);
+  h += '<div class="fnote top">This is the waiver players sign for every tournament of the club, unless a tournament has its own text (Edit setup \u2192 Registration). ' +
+    '{tournament}, {organizer} and {venue} fill in automatically. Have it reviewed for your state before use.</div>';
+  h += '<div class="admform"><div class="fsec"><label for="cwtext">Waiver text</label><textarea id="cwtext" data-cw="1" rows="16" maxlength="12000" style="min-height:320px;font-size:13px;line-height:1.45">' + esc(S.cwDraft || "") + '</textarea>' +
+    '<div class="fnote">Players always sign the text shown at that moment, and a tournament\u2019s text is locked in when its first player signs: changing the club waiver later never changes what someone already signed. ' +
+    '<button type="button" class="linkbtn" data-act="wvclubreset">Reset to the standard text</button></div></div>' +
+    (own.length ? '<div class="fnote">Tournaments with their own text (not affected): ' + own.map(function (t) { return esc(t.name); }).join(", ") + '.</div>' : '') +
+    '<div class="facts"><button class="fbtn ghost" type="button" data-act="home">Cancel</button><button class="fbtn" type="button" data-act="wvclubsave">Save club waiver</button></div></div>';
+  return h + '<div class="pad"></div>';
+}
+document.addEventListener("input", function (e) {
+  var t = e.target; if (t && t.hasAttribute && t.hasAttribute("data-cw")) S.cwDraft = t.value;
 });

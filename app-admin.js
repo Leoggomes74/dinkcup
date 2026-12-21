@@ -89,6 +89,7 @@ function viewAdmList() {
       '<div class="admtop"><div><div class="tname">' + escDC(o.name) + '</div>' +
       '<div class="tmeta">' + escDC(location.host + "/" + o.slug) + (where ? ' · ' + escDC(where) : '') + '</div></div></div>' +
       '<div class="chips"><span class="chip' + (o.listed ? ' ev' : '') + '">' + (o.listed ? 'Listed' : 'Hidden') + '</span>' +
+      (o.disabled ? '<span class="chip off">Disabled</span>' : '') +
       '<span class="chip">' + escDC(data) + '</span>' + (o.copiedFromOriginal ? '<span class="chip">Original data copied</span>' : '') + (o.hasPasscode ? '' : '<span class="chip">No passcode</span>') + '</div>' +
       '<div class="admacts">' +
       '<a class="tbtn go" href="/' + escDC(o.slug) + '">Open</a>' +
@@ -129,7 +130,19 @@ function viewAdmEdit() {
     '<div><label for="admstate">State</label><input type="text" id="admstate" maxlength="40" value="' + escDC(o.state) + '"></div></div>' +
     '<div class="fsec check"><label><input type="checkbox" id="admlisted"' + (o.listed ? ' checked' : '') + '> Show on the public list</label></div>' +
     '<div class="facts"><button class="fbtn ghost" type="button" data-adm="list">Cancel</button>' +
-    '<button class="fbtn" type="submit"' + (ADM.busy ? ' disabled' : '') + '>' + (ADM.busy ? 'Saving…' : 'Save') + '</button></div></form>';
+    '<button class="fbtn" type="submit"' + (ADM.busy ? ' disabled' : '') + '>' + (ADM.busy ? 'Saving…' : 'Save') + '</button></div></form>' +
+    '<div class="lbl rule">Club status</div><div class="admform">' +
+    (o.disabled
+      ? '<div class="fnote bad">Disabled. The club is hidden from the list and its pages, organizers included, open only with the DinkCup administrator passcode.</div>' +
+        '<button class="fbtn wide" type="button" data-adm="enable" data-slug="' + escDC(o.slug) + '">Enable club</button>'
+      : '<div class="fnote">Disabling hides the club from the list and closes its pages to everyone, its organizers included, until you enable it again. Nothing is deleted.</div>' +
+        '<button class="fbtn ghost wide" type="button" data-adm="disable" data-slug="' + escDC(o.slug) + '">Disable club</button>') + '</div>' +
+    '<div class="lbl rule">Delete club</div><div class="admform">' +
+    (o.copiedFromOriginal
+      ? '<div class="fnote">This club holds the original Hills of Minneola data and the old address forwards to it, so it can\u2019t be deleted here.</div>'
+      : '<div class="fnote bad">Deletes the club and everything in it \u2014 tournaments, teams, scores, waivers, players, backups \u2014 permanently. This can\u2019t be undone. To confirm, type the link name <b>' + escDC(o.slug) + '</b>.</div>' +
+        '<div class="fsec"><label for="admdel">Link name</label><input type="text" id="admdel" autocapitalize="none" spellcheck="false" autocomplete="off" placeholder="' + escDC(o.slug) + '"></div>' +
+        '<button class="fbtn ghost wide danger" type="button" data-adm="delete" data-slug="' + escDC(o.slug) + '">Delete club permanently</button>') + '</div>';
 }
 function viewAdmPass() {
   var o = admOrg(ADM.sel); if (!o) { ADM.view = "list"; return viewAdmList(); }
@@ -208,6 +221,22 @@ document.addEventListener("click", function (e) {
   if (a === "reload") { ADM.loadTried = false; ADM.err = ""; return admLoad(); }
   if (a === "list") { var back = ADM.view !== "list"; admGo("list"); if (back) admLoad(); return; }
   if (a === "new" || a === "edit" || a === "pass" || a === "copy") return admGo(a, slug);
+  if (a === "disable" || a === "enable") {
+    var dis = a === "disable";
+    return admPost({ action: "orgUpdate", slug: slug, disabled: dis }).then(function (j) {
+      if (!j || !j.ok) return;
+      ADM.err = ""; ADM.msg = (j.org.name || slug) + (dis ? " is disabled." : " is enabled again."); admLoad();
+    });
+  }
+  if (a === "delete") {
+    var typed = admVal("admdel").trim().toLowerCase();
+    if (typed !== slug) { ADM.err = "Type the link name exactly to confirm: " + slug; ADM.msg = ""; return renderAdmin(); }
+    var nm = (admOrg(slug) || {}).name || slug;
+    return admPost({ action: "orgDelete", slug: slug, confirm: typed }).then(function (j) {
+      if (!j || !j.ok) return;
+      admGo("list"); ADM.msg = "Deleted " + nm + " and all its data."; admLoad();
+    });
+  }
   if (a === "docopy") {
     var target = ADM.sel;
     admPost({ action: "orgCopyLegacy", slug: target }).then(function (j) {

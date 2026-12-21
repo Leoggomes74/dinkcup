@@ -57,7 +57,7 @@ function viewHome() {
   var h = masthead(DC.org && DC.name ? esc(DC.name) : "Pickleball<br>Tournaments", dcHomeSub(), false);
   h += '<button class="cta" data-act="new">+ Create tournament</button>';
   // Shown only once an organizer has signed in (any organizer action asks for the passcode).
-  if (DC.org && S.unlocked && !S.scorer) h += '<button class="cta ghost" data-pact="open">Club players</button>';
+  if (DC.org && S.unlocked && !S.scorer) h += '<button class="cta ghost" data-pact="open">Club players</button><button class="cta ghost" data-act="wvclub">Club waiver</button>';
   h += '<button class="cta ghost" data-act="openhelp">❓ How to use this app</button>';
   if (!live.length) {
     h += S.sync === "loading" && DC.org ? '<div class="empty">Loading tournaments\u2026</div>'
@@ -251,7 +251,19 @@ function viewForm() {
       '<button type="button" class="regtoggle ' + (f.waiverOn ? 'on' : 'off') + '" data-act="togglewaiver">' +
       (f.waiverOn ? '● Required — every player signs' : '○ Not required') + '</button>' +
       '<div class="fnote">' + (f.waiverOn ? 'Players sign online right after registering (partners sign separately), or from the Teams tab. Directors see who is missing under Waiver records.' : 'No waiver is collected for this tournament.') + '</div></div>';
-    if (f.waiverOn) h += '<div class="fsec"><label>Waiver text</label><textarea data-field="waiverText" rows="12" maxlength="12000" style="min-height:240px;font-size:13px;line-height:1.45">' + esc(f.waiverText || '') + '</textarea>' +
+    if (f.waiverOn && DC.org) {
+      var own = f.waiverMode !== "club";
+      h += '<div class="fsec"><label>Waiver text</label><div class="pools">' +
+        '<button type="button" class="pbtn wide' + (!own ? ' on' : '') + '" data-act="wvmode" data-val="club">Club\u2019s waiver</button>' +
+        '<button type="button" class="pbtn wide' + (own ? ' on' : '') + '" data-act="wvmode" data-val="own">Own text for this tournament</button></div>';
+      if (!own) h += '<div class="wvprev">' + esc(clubWaiverText()) + '</div>' +
+        '<div class="fnote">Players sign the club\u2019s standard waiver. Organizers change it from the home screen \u2192 <b>Club waiver</b>. It is locked into this tournament when the first player signs.</div></div>';
+      else h += '<textarea data-field="waiverText" rows="12" maxlength="12000" style="min-height:240px;font-size:13px;line-height:1.45;margin-top:8px">' + esc(f.waiverText || '') + '</textarea>' +
+        '<div class="fnote">' + (f.waiverFromClub ? 'This is the club\u2019s waiver as it was when the first player signed. Changing it means later players sign a different text from earlier ones. '
+          : 'Starts from the club\u2019s waiver; changes apply to this tournament only. ') +
+        '{tournament}, {organizer} and {venue} fill in automatically. <button type="button" class="linkbtn" data-act="waiverreset">Start again from the club\u2019s waiver</button></div></div>';
+    }
+    else if (f.waiverOn) h += '<div class="fsec"><label>Waiver text</label><textarea data-field="waiverText" rows="12" maxlength="12000" style="min-height:240px;font-size:13px;line-height:1.45">' + esc(f.waiverText || '') + '</textarea>' +
       '<div class="fnote">Pre-filled with a standard pickleball tournament waiver. {tournament}, {organizer} and {venue} fill in automatically. Have it reviewed for your state before use. <button type="button" class="linkbtn" data-act="waiverreset">Restore standard text</button></div></div>';
     G.reg = h; h = _h;
     var _h = h; h = "";
@@ -644,6 +656,9 @@ function viewHelp() {
   h += sec("Registering", '<p>On the <b>Teams</b> tab (<b>Players</b> in individual round robin), if a division has room you’ll see a registration box. Enter your name — plus your partner and team name for doubles — and tap <b>Register</b>. No passcode needed.</p>' +
     '<p>Once the division is full, the box becomes a <b>Waitlist</b>. You’re listed by position (#1, #2…) and moved in, in order, if a spot opens. If registration is closed, the box doesn’t appear.</p>' +
     '<p>Made a typo? Ask the tournament director — corrections need the organizer passcode.</p>');
+  if (DC.org) h += sec("Club waiver (organizers)", '<p>Each club has a standard waiver. Once you have entered the organizer passcode, tap <b>Club waiver</b> on the home screen to change it. {tournament}, {organizer} and {venue} fill in automatically.</p>' +
+    '<p>Every tournament uses the club\u2019s waiver unless you choose <b>Own text for this tournament</b> in Edit setup \u2192 Registration. Players still sign once for each tournament.</p>' +
+    '<p>A tournament\u2019s waiver is locked in when its first player signs, so changing the club waiver later never changes what someone already signed.</p>');
   h += sec("Signing the waiver", '<p>If the tournament requires a waiver, <b>every player signs their own</b> — partners sign separately. Right after you register, the waiver opens automatically; when you’re done, tap <b>Sign for [partner]</b> to hand the phone over.</p>' +
     '<p>You can also sign any time from the <b>Sign waiver</b> button on the Teams tab, or from the waiver link the director sends. Pick your name, enter your email, phone and an emergency contact, type your full name as your signature and tick <b>I agree</b>.</p>' +
     '<p>Under 18? Choose <b>Under 18</b> — a parent or legal guardian must sign. On the Teams tab, a ✓ next to a name means signed; a <b>waiver</b> tag means still to sign. Your contact details are only visible to the director.</p>');
@@ -1489,6 +1504,7 @@ function tabNotes(t, e, v) {
         '<p>' + esc(n.text) + '</p>' +
         (S.unlocked ? '<button class="cdel" data-act="delnote" data-val="' + n.id + '">Remove</button>' : '') + '</div>';
     });
+    if (!S.unlocked) h += '<button type="button" class="linkbtn cmtsignin" data-dc="signin">Organizers: sign in to remove comments</button>';
   }
   return h + '<div class="pad"></div>';
 }
@@ -1681,6 +1697,7 @@ function confirmBox() {
 
 function render() {
   if (DC.notFound || (DC.mode !== "org" && DC.mode !== "legacy")) return renderDC();
+  if (DC.disabled) { document.getElementById("app").innerHTML = viewOrgDisabled() + gate(); return; }
   if (S.dragging) { S.renderPending = true; return; }
   var h = "";
   if (S.screen === "home") h = viewHome();
@@ -1694,6 +1711,7 @@ function render() {
   else if (S.screen === "dirs") h = viewDirs();
   else if (S.screen === "themes") h = viewThemes();
   else if (S.screen === "players") h = viewPlayers();
+  else if (S.screen === "clubwaiver") h = viewClubWaiver();
   else if (S.screen === "new" || S.screen === "edit") h = S.form ? viewForm() : viewHome();
   else h = viewEvent();
   h += sheet() + teamSheet() + courtSheet() + qualSheet() + gate() + confirmBox();

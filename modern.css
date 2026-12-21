@@ -362,3 +362,7 @@ a.fbtn{text-decoration:none;display:flex;align-items:center}
 .plwvmeta{font-size:12px;color:var(--n7);margin:2px 0 8px}
 .plwvrow dl{display:grid;grid-template-columns:auto 1fr;gap:4px 10px;margin:0 0 10px;font-size:14px}
 .plwvrow dt{color:var(--n7);font-size:12px;font-weight:700;padding-top:2px}.plwvrow dd{margin:0;overflow-wrap:anywhere}
+.wvprev{margin-top:10px;max-height:220px;overflow:auto;white-space:pre-wrap;font-size:12px;line-height:1.45;background:#fff;border:2px solid var(--n3);padding:10px 12px;color:var(--n7)}
+.cmtsignin{display:block;margin:16px 16px 0;font-size:13px}
+.chip.off{background:#f6e6e2;color:var(--red);border-color:var(--red)}
+.fnote.bad{background:#f6e6e2;color:var(--ink)}

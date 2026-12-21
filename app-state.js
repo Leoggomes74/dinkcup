@@ -125,6 +125,7 @@ function load(quiet) {
   return fetch(API, { cache: "no-store", headers: S.unlocked && S.pinUsed ? { "x-pin": S.pinUsed } : {} })
     .then(function (r) {
       if (r.status === 404 && DC.org) { DC.notFound = true; render(); return null; }
+      if (r.status === 403 && DC.org) return r.json().catch(function () { return {}; }).then(function (j) { if (j && j.disabled) { DC.disabled = true; render(); return null; } throw new Error("403"); });
       if (!r.ok) throw new Error(r.status); return r.json();
     })
     .then(function (d) {
@@ -276,7 +277,7 @@ function blankEvent(typeId) {
 function blankForm() {
   var f = {
     mode: "new", id: null, name: "", director: "", directorId: "", fee: "",
-    regActive: true, requireTeamName: true, waiverOn: true, waiverText: WAIVER_DEFAULT,
+    regActive: true, requireTeamName: true, waiverOn: true, waiverText: DC.org ? "" : WAIVER_DEFAULT, waiverMode: DC.org ? "club" : "own",
     courtCount: 2, courtNames: ["Court 1", "Court 2"],
     seqMode: "alternate", seqDivOrder: "setup", seqByDay: true, seqStages: true,
     themeId: "default",
@@ -331,7 +332,7 @@ function openEdit(id) {
     if (!t) return;
     S.form = {
       mode: "edit", id: t.id, name: t.name, director: t.director || "", directorId: t.directorId || "", fee: t.fee || "",
-      regActive: t.regActive !== false, requireTeamName: t.requireTeamName !== false, waiverOn: t.waiverOn !== false, waiverText: t.waiverText || WAIVER_DEFAULT,
+      regActive: t.regActive !== false, requireTeamName: t.requireTeamName !== false, waiverOn: t.waiverOn !== false, waiverText: t.waiverText || (DC.org ? "" : WAIVER_DEFAULT), waiverMode: t.waiverText || !DC.org ? "own" : "club", waiverFromClub: !!t.waiverFromClub,
       courtCount: t.courtCount || 0, courtNames: (TModel.courtsOf(t) || []).slice(),
       seqMode: TModel.seqOf(t).mode, seqDivOrder: TModel.seqOf(t).divOrder, seqByDay: TModel.seqOf(t).byDay, seqStages: TModel.seqOf(t).stages,
       seqWas: JSON.stringify(TModel.seqOf(t)),
@@ -421,7 +422,7 @@ function submitForm() {
     address: String(f.address || "").trim(), city: String(f.city || "").trim(), state: String(f.state || "").trim().toUpperCase(), zip: String(f.zip || "").trim(), phone: String(f.phone || "").trim(), email: String(f.email || "").trim(),
     scorePin: f.scorePinTouched ? String(f.scorePin || "").trim() : undefined,
     regActive: f.regActive !== false, requireTeamName: f.requireTeamName !== false,
-    waiverOn: f.waiverOn !== false, waiverText: String(f.waiverText || "").trim() === WAIVER_DEFAULT.trim() ? "" : String(f.waiverText || "").trim(),
+    waiverOn: f.waiverOn !== false, waiverText: wvSaveText(f),
     courtCount: parseInt(f.courtCount, 10) || 0,
     courtNames: (f.courtNames || []).map(function (n) { return String(n || "").trim(); }),
     seqMode: f.seqMode === "block" ? "block" : "alternate", seqDivOrder: f.seqDivOrder === "time" ? "time" : "setup",
@@ -978,6 +979,14 @@ document.addEventListener("click", function (e) {
   stepScore(+p[0], p[1] === "a" ? "a" : "b", +p[2]);
 });
 
+// The waiver text a tournament saves: "" follows the club's waiver. Own text that
+// equals the club's also follows it, unless it was locked in by a signature.
+function wvSaveText(f) {
+  var txt = String(f.waiverText || "").trim();
+  if (f.waiverMode === "club") return "";
+  if (!f.waiverFromClub && txt === clubWaiverText().trim()) return "";
+  return txt;
+}
 // ---- start ------------------------------------------------------------------
 function startApp() {
   (function () {
@@ -992,7 +1001,7 @@ function startApp() {
     setInterval(function () {
       var ae = document.activeElement;
       var typing = ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName);
-      if (!DC.notFound && !S.editing && !S.gate && !S.form && !S.teamEdit && S.screen !== "types" && S.screen !== "invite" && !typing && document.visibilityState !== "hidden") load(true);
+      if (!DC.notFound && !DC.disabled && !S.editing && !S.gate && !S.form && !S.teamEdit && S.screen !== "types" && S.screen !== "invite" && !typing && document.visibilityState !== "hidden") load(true);
     }, 10000);
     document.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible") load(true); });
   }

@@ -282,6 +282,22 @@ divisions don't change). Labels read "Match 13 · Group A · 2nd round robin". A
 the standings, and the knockout starts after every pool game is finished. Stored as
 `poolRepeat` on the division (1 for single elimination and the individual round robin).
 
+## Club waiver, disabling and deleting clubs
+
+- **Club waiver:** `waiverTemplate` on the club (organizers: Home → Club waiver; action `clubWaiver`;
+  "" = the app's standard text). A tournament with no `waiverText` uses it. The first signature
+  copies it into the tournament (`waiverText`, `waiverFromClub: true`), so later template changes
+  never change a signed waiver. Edit setup → Registration: "Club's waiver" or "Own text for this
+  tournament". Players sign once per tournament, as before.
+- **Disable a club** (/admin → Edit → Disable club; `orgUpdate` with `disabled`): hidden from the
+  public list; every request to the club, its organizers' included, needs the DinkCup
+  administrator passcode (wrong tries are limited). Nothing is deleted. Enable it again the same way.
+- **Delete a club** (/admin → Edit → Delete club; `orgDelete`): type the link name to confirm.
+  Removes every `org:<link>:*` key (data, stamp, backups, counters) and the club from the list.
+  Permanent. The club holding the original data (`hom:moved`) can't be deleted.
+- **Comments:** organizers remove comments on the Say tab; a "sign in to remove comments" link
+  appears there before the passcode is entered.
+
 ## Club players (Player Master)
 
 Each club keeps one list of its players (`players` in the club's data).

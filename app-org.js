@@ -124,6 +124,12 @@ function viewOrgNotFound() {
     '<div class="empty">There’s no club at <b>/' + escDC(DC.org) + '</b>. Check the link, or choose from the list.</div>' +
     '<a class="cta" href="/?clubs">See all clubs</a>';
 }
+function viewOrgDisabled() {
+  return '<div class="hd"><div class="hdmain"><h1>' + (DC.name ? escDC(DC.name) : "Club") + '</h1><div class="sub">DinkCup</div></div></div>' +
+    '<div class="empty">This club is not available right now.</div>' +
+    '<a class="cta" href="/?clubs">See all clubs</a>' +
+    '<button type="button" class="linkbtn cmtsignin" data-dc="adminopen">DinkCup administrator</button>';
+}
 function renderDC() {
   if (DC.mode === "admin") return renderAdmin();
   var h = DC.notFound ? viewOrgNotFound() : DC.mode === "deciding" ? '<div class="hd"><div class="hdmain"><h1>DinkCup</h1><div class="sub">Loading…</div></div></div>' : viewLanding();
@@ -144,6 +150,12 @@ document.addEventListener("input", function (e) {
   var el = e.target.closest && e.target.closest("[data-dcq]"); if (!el) return;
   DC.q = el.value;
   var box = document.getElementById("dcorgs"); if (box) box.innerHTML = dcOrgCards();
+});
+document.addEventListener("click", function (e) {
+  var s = e.target.closest && e.target.closest('[data-dc="signin"],[data-dc="adminopen"]'); if (!s) return;
+  if (s.getAttribute("data-dc") === "signin") return needPin(function () { render(); });
+  // A disabled club: only the DinkCup administrator passcode opens it.
+  needPin(function () { DC.disabled = false; load(true).then(function () { render(); }); });
 });
 document.addEventListener("click", function (e) {
   var b = e.target.closest && e.target.closest('[data-dc="retry"]'); if (!b) return;
