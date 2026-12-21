@@ -52,6 +52,7 @@ function masthead(title, sub, back) {
 
 // ---- home ------------------------------------------------------------------
 function viewHome() {
+  var menuHtml = '';
   var live = tours(), archived = (S.db.tournaments || []).filter(function (t) { return t.archived; })
     .sort(function (x, y) { var kx = (x.date || "") + (x.time || ""), ky = (y.date || "") + (y.time || ""); return ky < kx ? -1 : ky > kx ? 1 : (y.createdAt || 0) - (x.createdAt || 0); });
   var h = masthead(DC.org && DC.name ? esc(DC.name) : "Pickleball<br>Tournaments", dcHomeSub(), false);
@@ -98,7 +99,7 @@ function viewHome() {
           (ff ? 'full \u00b7 ' + ((x.waitlist || []).length) + ' waiting' : (x.maxTeams ? (x.maxTeams - nn) + ' left' : nn + ' in')) + ' \u2192</i></button>';
       }).join('') + '</div>' : '') +
       '<button class="tmenu" data-act="menu" data-val="' + t.id + '">⋯</button>' +
-      (S.menu === t.id ? menu(t) : '') +
+      (S.menu === t.id ? (menuHtml = menu(t), '') : '') +
     '</div>';
   });
   if (archived.length) {
@@ -107,13 +108,16 @@ function viewHome() {
       h += '<div class="tcard arch"><button class="tmain" data-act="open" data-val="' + t.id + '">' +
         '<div class="tname">' + esc(t.name) + '</div><div class="tmeta">' + esc(when(t)) + '</div></button>' +
         '<button class="tmenu" data-act="menu" data-val="' + t.id + '">⋯</button>' +
-        (S.menu === t.id ? menu(t) : '') + '</div>';
+        (S.menu === t.id ? (menuHtml = menu(t), '') : '') + '</div>';
     });
   }
   h += '</div>';
   // Signed-in organizers can sign out here.
   if (DC.org && S.unlocked && !S.scorer) h += '<button type="button" class="linkbtn cmtsignin" data-dc="signout">Organizer: sign out</button>';
   if (DC.org) h += '<a class="dcfoot" href="/?clubs">All clubs on <b>DinkCup</b> \u203a</a>';
+  // The ⋯ menu is drawn after the lists, not inside a card: archived cards are
+  // faded, and a menu inside one was faded too and covered by the cards after it.
+  h += menuHtml;
   h += '<div class="pad"></div>';
   return h;
 }
