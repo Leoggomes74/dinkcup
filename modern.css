@@ -353,3 +353,12 @@ a.fbtn{text-decoration:none;display:flex;align-items:center}
 .admform select{width:100%;font-size:16px;padding:11px 12px;border:2px solid var(--n3);background:#fff;color:var(--ink);min-height:46px;font-family:var(--f)}
 .fbtn.danger{color:var(--red);border-color:var(--red)}
 .fbtn.wide{width:100%}
+.plclean{margin:12px 16px 0;padding:12px 14px;background:#fff8e6;border-left:5px solid var(--accent,#e0a92a);font-size:13px;line-height:1.45}
+.plclean b{display:block;margin-bottom:4px}.plclean .tbtn{display:block;margin-top:10px}
+.plwv{margin:0 16px}
+.plwvrow{border:2px solid var(--n3);background:#fff;padding:12px;margin-bottom:10px}
+.plwvrow.latest{border-color:var(--green)}
+.plwvhead{display:flex;align-items:center;gap:8px;font-size:15px}
+.plwvmeta{font-size:12px;color:var(--n7);margin:2px 0 8px}
+.plwvrow dl{display:grid;grid-template-columns:auto 1fr;gap:4px 10px;margin:0 0 10px;font-size:14px}
+.plwvrow dt{color:var(--n7);font-size:12px;font-weight:700;padding-top:2px}.plwvrow dd{margin:0;overflow-wrap:anywhere}

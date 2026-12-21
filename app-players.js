@@ -73,6 +73,44 @@ function plDuplicates() {
   return out;
 }
 
+// Waivers signed under a player's name (any spelling they played under), newest
+// first, only those with contact details. Organizers only: the public data has
+// no waiver details.
+function plWaivers(p) {
+  var norms = {}; norms[plNorm(p.name)] = true;
+  (S.db.tournaments || []).forEach(function (t) { (t.events || []).forEach(function (e) {
+    [].concat(e.teams || [], e.waitlist || []).forEach(function (r) {
+      (r.players || []).forEach(function (n, i) { if ((r.pids || [])[i] === p.id) norms[plNorm(n)] = true; });
+    });
+  }); });
+  var out = [];
+  (S.db.tournaments || []).forEach(function (t) {
+    (t.waivers || []).forEach(function (w) {
+      if (!w || w.paper || !norms[plNorm(w.player)]) return;
+      if (!(w.email || w.phone || w.ecName || w.ecPhone)) return;
+      out.push({ t: t, w: w });
+    });
+  });
+  return out.sort(function (a, b) { return (b.w.at || 0) - (a.w.at || 0); });
+}
+function plDay(ms) {
+  if (!ms) return "";
+  var d = new Date(ms);
+  return ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][d.getMonth()] + " " + d.getDate() + ", " + d.getFullYear();
+}
+// Players whose details equal something typed on a waiver: what an earlier
+// version copied automatically (or, rarely, the same details typed by hand).
+function plCopiedCount() {
+  var seen = { email: {}, phone: {}, ecName: {}, ecPhone: {} }, n = 0;
+  (S.db.tournaments || []).forEach(function (t) { (t.waivers || []).forEach(function (w) {
+    if (w) Object.keys(seen).forEach(function (k) { if (w[k]) seen[k][String(w[k]).trim().toLowerCase()] = true; });
+  }); });
+  plList().forEach(function (p) {
+    if (Object.keys(seen).some(function (k) { return p[k] && seen[k][String(p[k]).trim().toLowerCase()]; })) n++;
+  });
+  return n;
+}
+
 function plRow(p, hist) {
   var h = hist[p.id], n = h ? Object.keys(h.tours).length : 0;
   var bits = [];
@@ -114,6 +152,10 @@ function viewPlayerList() {
     }
     h += '</div>';
   }
+  var copied = plCopiedCount();
+  if (copied) h += '<div class="plclean"><b>' + copied + ' player' + (copied === 1 ? ' has' : 's have') + ' contact details copied from waivers.</b> ' +
+    'An earlier version copied them automatically, and a waiver can carry someone else\u2019s details. Clear them, then fill in what\u2019s right from each player\u2019s page, where their waivers are listed.' +
+    '<button class="tbtn" data-pact="clearcopies">Clear copied details</button></div>';
   h += '<button class="cta" data-pact="new">+ Add player</button>';
   h += '<div class="fsec orgsearch"><label for="plq">Find a player</label><input type="search" id="plq" data-plq="1" autocomplete="off" placeholder="Name, email or phone" value="' + esc(PL.q) + '"></div>';
   h += '<div class="lbl">' + list.length + ' player' + (list.length === 1 ? '' : 's') + '</div><div id="pllist">' + plListHtml() + '</div><div class="pad"></div>';
@@ -137,9 +179,26 @@ function viewPlayerEdit() {
     '<div><label for="pfecPhone">Emergency phone</label><input type="tel" id="pfecPhone" data-pf="ecPhone" value="' + esc(PL.draft.ecPhone || "") + '" maxlength="30" autocomplete="off"></div></div>' +
     '<div class="fsec"><label for="pfrating">Skill rating</label><input type="text" id="pfrating" data-pf="rating" inputmode="decimal" value="' + esc(PL.draft.rating || "") + '" maxlength="5" placeholder="e.g. 3.5" style="max-width:140px">' +
     '<div class="fnote">From 1.0 to 8.0. Optional.</div></div>' +
-    (isNew ? '' : '<div class="fnote">Renaming changes the name everywhere: teams, waitlists, waivers and past results. Details filled in from a waiver never replace what you type here.</div>') +
+    (isNew ? '' : '<div class="fnote">Renaming changes the name everywhere: teams, waitlists, waivers and past results. Nothing here is filled in automatically; the details people typed on their waivers are listed below.</div>') +
     '<div class="facts"><button class="fbtn ghost" type="button" data-pact="list">Cancel</button><button class="fbtn" type="button" data-pact="save">' + (isNew ? 'Add player' : 'Save') + '</button></div></div>';
   if (isNew) return h + '<div class="pad"></div>';
+
+  var wvs = plWaivers(p);
+  h += '<div class="lbl rule">From waivers</div>';
+  if (!wvs.length) h += '<div class="empty small">No signed waiver with contact details under this name.</div>';
+  else {
+    h += '<div class="fnote">What was typed when signing, newest first. Check it is really this player\u2019s, then tap <b>Use these</b> and <b>Save</b>.</div><div class="plwv">';
+    wvs.forEach(function (x, i) {
+      var w = x.w;
+      h += '<div class="plwvrow' + (i === 0 ? ' latest' : '') + '">' +
+        '<div class="plwvhead"><b>' + esc(x.t.name) + '</b>' + (i === 0 ? '<span class="chip ev">Latest</span>' : '') + '</div>' +
+        '<div class="plwvmeta">Signed ' + esc(plDay(w.at)) + (w.player !== p.name ? ' as \u201c' + esc(w.player) + '\u201d' : '') + '</div>' +
+        '<dl>' + (w.email ? '<dt>Email</dt><dd>' + esc(w.email) + '</dd>' : '') + (w.phone ? '<dt>Phone</dt><dd>' + esc(w.phone) + '</dd>' : '') +
+        (w.ecName || w.ecPhone ? '<dt>Emergency</dt><dd>' + esc([w.ecName, w.ecPhone].filter(Boolean).join(" \u00b7 ")) + '</dd>' : '') + '</dl>' +
+        '<button class="tbtn' + (i === 0 ? ' go' : '') + '" data-pact="usewv" data-t="' + esc(x.t.id) + '" data-at="' + esc(String(w.at || "")) + '">Use these</button></div>';
+    });
+    h += '</div>';
+  }
 
   var hist = plHistory()[p.id];
   h += '<div class="lbl rule">Played</div>';
@@ -195,6 +254,19 @@ document.addEventListener("click", function (e) {
     var fp = plById(from), tp = plById(to); if (!fp || !tp) return;
     return plConfirm("Merge \u201c" + fp.name + "\u201d into \u201c" + tp.name + "\u201d?", "Everything \u201c" + fp.name + "\u201d played moves to \u201c" + tp.name + "\u201d, and \u201c" + fp.name + "\u201d is removed. This can\u2019t be undone.", "Merge", function () {
       needPin(function () { post({ action: "playerMerge", id: from, into: to }, "Merged into " + tp.name).then(function (r) { if (r && a === "merge") { PL.edit = null; render(); } }); });
+    });
+  }
+  if (a === "usewv") {
+    var pp = plById(PL.edit); if (!pp || !PL.draft) return;
+    var hitw = plWaivers(pp).filter(function (x) { return x.t.id === b.getAttribute("data-t") && String(x.w.at || "") === b.getAttribute("data-at"); })[0];
+    if (!hitw) return;
+    ["email", "phone", "ecName", "ecPhone"].forEach(function (k) { if (hitw.w[k]) PL.draft[k] = hitw.w[k]; });
+    window.scrollTo(0, 0); render(); toast("Filled in from the waiver \u2014 tap Save to keep it", 2600); return;
+  }
+  if (a === "clearcopies") {
+    var cc = plCopiedCount();
+    return plConfirm("Clear copied details?", "Email, phone and emergency contact are removed from " + cc + " player" + (cc === 1 ? "" : "s") + " wherever they match something typed on a waiver. Waiver records are not changed, and each player\u2019s waivers stay listed on their page.", "Clear", function () {
+      needPin(function () { post({ action: "playerClearWaiverCopies" }).then(function (r) { if (r && r.cleared) toast("Cleared details from " + r.cleared.players + " player" + (r.cleared.players === 1 ? "" : "s"), 2600); }); });
     });
   }
   if (a === "notdup") return needPin(function () { post({ action: "playerNotDup", id: id, into: into }, "Marked as different players"); });

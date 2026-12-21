@@ -281,14 +281,17 @@ Each club keeps one list of its players (`players` in the club's data).
   (`team.pids[i]` belongs to `team.players[i]`), matched ignoring capitals, accents and
   punctuation. A new name creates a record. New registrations and waitlist sign-ups are saved
   with the club's spelling of a matching name; past tournaments keep the spelling they had.
-- **First open:** a club without a list gets one built from all its tournaments, with email,
-  phone and emergency contact filled from signed waivers (newest first, never overwriting).
+- **First open:** a club without a list gets one built from all its tournaments (names only).
+- **Waivers:** contact details are never copied from waivers automatically (a waiver can carry
+  someone else's details). Each player's page lists their signed waivers with contact details,
+  newest first; **Use these** fills the form for the organizer to check and save.
+  `playerClearWaiverCopies` removes details that match any waiver (clean-up of earlier copies).
 - **Privacy:** the public data has names only; email, phone, emergency contact and rating are
   sent only with the organizer passcode.
 - **Organizer actions:** `playerAdd`, `playerUpdate` (renaming changes the name on teams,
   waitlists, automatic team names, byes, mixer schedules and waivers), `playerMerge`
   (same, then removes the merged player and keeps contact details from both), `playerDelete`
-  (only players on no team), `playerNotDup` (hides a pair from the duplicate review).
+  (only players on no team), `playerNotDup` (hides a pair from the duplicate review), `playerClearWaiverCopies`.
 - **Screen:** Home → Club players (shown only after the organizer passcode has been entered): search, add, edit, history, merge,
   possible duplicates. Name boxes in registration, the waitlist and team editing suggest club names.
 - Waivers are still signed once per tournament.
