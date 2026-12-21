@@ -192,7 +192,9 @@ function viewPlayerEdit() {
       var w = x.w;
       h += '<div class="plwvrow' + (i === 0 ? ' latest' : '') + '">' +
         '<div class="plwvhead"><b>' + esc(x.t.name) + '</b>' + (i === 0 ? '<span class="chip ev">Latest</span>' : '') + '</div>' +
-        '<div class="plwvmeta">Signed ' + esc(plDay(w.at)) + (w.player !== p.name ? ' as \u201c' + esc(w.player) + '\u201d' : '') + '</div>' +
+        '<div class="plwvmeta">Signed ' + esc(plDay(w.at)) + (w.player !== p.name ? ' as \u201c' + esc(w.player) + '\u201d' : '') +
+          (w.verified === "email" ? ' \u00b7 email confirmed' : w.verified === "desk" ? ' \u00b7 at the desk' : '') + '</div>' +
+        (w.flag ? '<div class="fnote bad">Same ' + esc(w.flag.join(' and ')) + ' as ' + esc((w.flagWith || []).join(', ')) + ' \u2014 check before using.</div>' : '') +
         '<dl>' + (w.email ? '<dt>Email</dt><dd>' + esc(w.email) + '</dd>' : '') + (w.phone ? '<dt>Phone</dt><dd>' + esc(w.phone) + '</dd>' : '') +
         (w.ecName || w.ecPhone ? '<dt>Emergency</dt><dd>' + esc([w.ecName, w.ecPhone].filter(Boolean).join(" \u00b7 ")) + '</dd>' : '') + '</dl>' +
         '<button class="tbtn' + (i === 0 ? ' go' : '') + '" data-pact="usewv" data-t="' + esc(x.t.id) + '" data-at="' + esc(String(w.at || "")) + '">Use these</button></div>';

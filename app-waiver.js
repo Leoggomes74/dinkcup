@@ -64,7 +64,25 @@ function wvWhen(ms) {
   return d.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" }) + " " + d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 }
 function wvLink(t) { return location.origin + location.pathname + "?waiver=" + encodeURIComponent(t.id); }
-function wvBlank(player) { return { player: player || "", sig: "", email: "", phone: "", ecName: "", ecPhone: "", minor: false, guardian: "", agree: false }; }
+function wvBlank(player) { return { player: player || "", sig: "", email: "", phone: "", ecName: "", ecPhone: "", minor: false, guardian: "", agree: false, code: "", codeSent: "", clash: null, forceCode: false }; }
+// Same rule as the server: same first and last word, every word of the name in order.
+function wvNorm(s) { return String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim(); }
+function wvSigOk(sig, name) {
+  var s = wvNorm(sig).split(" ").filter(Boolean), n = wvNorm(name).split(" ").filter(Boolean);
+  if (!s.length || !n.length || s[0] !== n[0] || s[s.length - 1] !== n[n.length - 1]) return false;
+  var i = 0; s.forEach(function (w) { if (i < n.length && w === n[i]) i++; });
+  return i === n.length;
+}
+// An organizer signed in at the desk signs without an email code.
+function wvDesk() { return S.unlocked && !S.scorer && !(S.wv && S.wv.forceCode); }
+function wvCap(m) { m = String(m || ""); return m.charAt(0).toUpperCase() + m.slice(1); }
+// Waiver calls answer with the server's reason (a wrong code, a shared email) instead of a toast only.
+function wvApi(payload) {
+  payload.pin = S.pinUsed || "";
+  return fetch(API, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) })
+    .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { return { status: r.status, j: j || {} }; }); })
+    .catch(function () { return { status: 0, j: { error: "No connection \u2014 try again" } }; });
+}
 
 // Banner for the Teams tab.
 function wvBar(t) {
@@ -85,7 +103,7 @@ function viewWaiver() {
   if (S.wvDone) {
     var nx = S.wvNext && !sg[wvKey(S.wvNext)] ? S.wvNext : "";
     h += '<div class="regbox"><div class="regh">\u2713 Signed \u2014 thank you</div><div class="regsub">' + esc(S.wvDone.player) + ' \u00b7 ' + esc(wvWhen(S.wvDone.at)) + '</div>' +
-      (nx ? '<div class="fnote">Your partner <b>' + esc(nx) + '</b> still needs to sign. Hand them the phone or send them this page.</div><button class="fbtn wide" data-act="wvnext">Sign for ' + esc(nx) + '</button>' : '') +
+      (nx ? '<div class="fnote">Your partner <b>' + esc(nx) + '</b> still needs to sign. Hand them the phone or send them this page \u2014 they\u2019ll get a code at their own email.</div><button class="fbtn wide" data-act="wvnext">Sign for ' + esc(nx) + '</button>' : '') +
       '<div class="facts"><button class="fbtn ghost" data-act="wvanother">Sign for another player</button><button class="fbtn ghost" data-act="wvshare">Share link</button></div></div>';
     return h + '<div class="pad"></div>';
   }
@@ -103,11 +121,44 @@ function viewWaiver() {
     '<div><label>Phone</label><input type="tel" data-wv="phone" value="' + esc(f.phone) + '" maxlength="30" placeholder="(555) 555-0123"></div></div>' +
     '<div class="fsec two" style="grid-template-columns:1fr 1fr"><div><label>Emergency contact</label><input type="text" data-wv="ecName" value="' + esc(f.ecName) + '" maxlength="60" placeholder="Name"></div>' +
     '<div><label>Emergency phone</label><input type="tel" data-wv="ecPhone" value="' + esc(f.ecPhone) + '" maxlength="30" placeholder="(555) 555-0123"></div></div>' +
-    '<div class="fsec"><label>' + (f.minor ? 'Parent / guardian signature' : 'Signature') + '</label><input type="text" class="wvsig" data-wv="sig" value="' + esc(f.sig) + '" maxlength="60" placeholder="Type your full legal name"></div>' +
-    '<div class="fsec"><button type="button" class="wvagree' + (f.agree ? ' on' : '') + '" data-act="wvagree"><span>' + (f.agree ? '\u2713' : '') + '</span>I have read and agree to this waiver. Typing my name is my electronic signature' + (f.minor ? ', given as the participant\u2019s parent or legal guardian' : '') + '.</button></div>' +
-    '<button class="fbtn wide"' + (S.wvBusy ? ' disabled' : '') + ' data-act="wvsign">' + (S.wvBusy ? 'Signing\u2026' : 'Sign waiver') + '</button>' +
-    '<div class="fnote">The date, time and device are recorded with your signature. Only the tournament director can see your contact details.</div></div>';
+    wvSigBox(f) + '<div data-wvcodebox>' + wvCodeBox(f) + '</div>' + wvAgreeBox(f) + '<div data-wvclashbox>' + wvClashBox(f) + '</div>' +
+    '<button class="fbtn wide"' + (S.wvBusy ? ' disabled' : '') + ' data-act="wvsign"' + (f.clash ? ' data-val="shared"' : '') + '>' + (S.wvBusy ? 'Signing\u2026' : f.clash ? 'Yes, it\u2019s shared \u2014 sign waiver' : 'Sign waiver') + '</button>' +
+    '<div class="fnote">The date, time, device and confirmed email are recorded with your signature. Only the tournament director can see your contact details.</div></div>';
   return h + '<div class="pad"></div>';
+}
+
+// Signature: the player's own name (the parent's for a minor), checked as it is typed.
+function wvSigBox(f) {
+  var who = f.minor ? String(f.guardian || "").trim() : f.player;
+  var bad = String(f.sig || "").trim().length >= 3 && who && !wvSigOk(f.sig, who);
+  var ph = f.minor ? 'Parent / guardian full name' : (f.player ? 'Type: ' + f.player : 'Type your full name');
+  return '<div class="fsec"><label>' + (f.minor ? 'Parent / guardian signature' : 'Signature') + '</label><input type="text" class="wvsig" data-wv="sig" value="' + esc(f.sig) + '" maxlength="60" placeholder="' + esc(ph) + '">' +
+    '<div class="fnote' + (bad ? ' bad' : '') + '" data-wvsighint>' + wvSigHint(f, bad) + '</div></div>';
+}
+function wvSigHint(f, bad) {
+  if (f.minor) return bad ? 'The signature must match the parent or guardian name above.' : 'The parent or guardian signs with the name typed above.';
+  if (!f.player) return 'Select your name first, then sign with that same name.';
+  return bad ? 'The signature must be your name as registered: <b>' + esc(f.player) + '</b>. Registered wrong? Ask the director.' : 'Sign with your name as registered: <b>' + esc(f.player) + '</b>.';
+}
+// Email code: proves the email belongs to whoever is signing. Not needed at the desk.
+function wvCodeBox(f) {
+  if (wvDesk()) return '<div class="fsec"><div class="fnote wvdesk">\u2713 Signing at the desk as organizer \u2014 no email code needed. Check the player is here in person.</div></div>';
+  var em = String(f.email || "").trim().toLowerCase(), sent = f.codeSent && f.codeSent === em;
+  var h = '<div class="fsec"><label>Confirm your email</label>';
+  if (!sent) return h + '<button type="button" class="fbtn ghost wide"' + (S.wvCodeBusy ? ' disabled' : '') + ' data-act="wvcode">' + (S.wvCodeBusy ? 'Sending\u2026' : 'Email me a 6-digit code') + '</button>' +
+    '<div class="fnote">We email a code to the address above. No email on this phone? Ask the director to sign you in at the desk.</div></div>';
+  return h + '<input type="text" class="wvcodein" data-wv="code" value="' + esc(f.code) + '" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6-digit code">' +
+    '<div class="fnote">Code sent to <b>' + esc(em) + '</b>. It expires in 15 minutes. Not there? Check spam, or <button type="button" class="linkbtn" data-act="wvcode">send a new code</button>.</div></div>';
+}
+function wvAgreeBox(f) {
+  var me = f.minor ? 'I am ' + (String(f.guardian || "").trim() || 'the parent') + ', parent or legal guardian of ' + (f.player || 'the participant') : 'I am ' + (f.player || 'the player named above') + ', signing for myself';
+  return '<div class="fsec"><button type="button" class="wvagree' + (f.agree ? ' on' : '') + '" data-act="wvagree"><span>' + (f.agree ? '\u2713' : '') + '</span>' + esc(me) + '. I have read and agree to this waiver. Typing my name is my electronic signature.</button></div>';
+}
+// The email or phone is already on file for another player.
+function wvClashBox(f) {
+  if (!f.clash) return '';
+  var what = f.clash.join(' and ');
+  return '<div class="wvclash"><b>This ' + esc(what) + ' is already on file for another player.</b> If you share it (for example with family), sign anyway and the director will check it. If not, correct your ' + esc(what) + ' above.</div>';
 }
 
 // ---- director records ----------------------------------------------------------
@@ -125,23 +176,28 @@ function viewWaivers() {
     if (w && !w.paper && w.sig) det = 'Signed by ' + esc(w.sig) + (w.minor ? ' (parent/guardian' + (w.guardian ? ': ' + esc(w.guardian) : '') + ')' : '') +
       (w.email ? ' \u00b7 ' + esc(w.email) : '') + (w.phone ? ' \u00b7 ' + esc(w.phone) : '') +
       (w.ecName || w.ecPhone ? '<br>Emergency: ' + esc(w.ecName || '') + ' ' + esc(w.ecPhone || '') : '');
-    var st = !w ? '<b class="wvno">Missing</b>' : w.paper ? '<b class="wvok">Paper</b>' : '<b class="wvok">\u2713 Signed</b>';
+    if (w && w.verified) det += (det ? '<br>' : '') + (w.verified === "email" ? 'Email confirmed with a code' : 'Signed at the desk (organizer)');
+    if (w && w.flag) det += '<br><span class="wvflagtxt">Same ' + esc(w.flag.join(' and ')) + ' as ' + esc((w.flagWith || []).join(', ') || 'another player') + ' \u2014 signer said it is shared.</span>';
+    var st = !w ? '<b class="wvno">Missing</b>' : w.paper ? '<b class="wvok">Paper</b>' : '<b class="wvok">\u2713 Signed</b>' + (w.flag ? '<b class="wvflag">Check contacts</b>' : '');
     var act = !w ? '<button class="tedit noprint" data-act="wvpaper" data-val="' + esc(p.name) + '">Paper</button>' : '<button class="tedit del noprint" data-act="wvclear" data-val="' + esc(p.name) + '">Reset</button>';
+    if (w && w.flag) act = '<div class="wvacts noprint"><button class="tedit" data-act="wvflagok" data-val="' + esc(p.name) + '">Looks fine</button>' + act + '</div>';
     return '<div class="wvrow"><div class="rn">' + (i + 1) + '</div><div class="wvmain"><div class="rt">' + esc(p.name) + '</div><div class="rp">' + esc(p.divs.join(', ')) + (p.teams.length ? ' \u00b7 ' + esc(p.teams.join(', ')) : '') + '</div>' +
       (det ? '<div class="rp">' + det + '</div>' : '') + '</div><div class="wvst">' + st + (w && w.at ? '<span>' + esc(wvWhen(w.at)) + '</span>' : '') + '</div>' + act + '</div>';
   };
+  var nFlag = done.filter(function (p) { var w = sg[wvKey(p.name)]; return w && w.flag; }).length;
+  if (nFlag) h += '<div class="wvclash noprint"><b>' + nFlag + ' waiver' + (nFlag === 1 ? '' : 's') + ' to check:</b> the email or phone is also on file for another player. Make sure it is really shared (family), then tap <b>Looks fine</b> \u2014 or <b>Reset</b> so the player signs again.</div>';
   h += '<div class="rsec"><div class="rh"><b>Not signed</b><span>' + missing.length + '</span></div>' + (missing.length ? missing.map(row).join('') : '<div class="rnone">Everyone has signed.</div>') + '</div>';
   h += '<div class="rsec"><div class="rh"><b>Signed</b><span>' + done.length + '</span></div>' + (done.length ? done.map(row).join('') : '<div class="rnone">No signatures yet.</div>') + '</div>';
-  h += '<div class="pfoot noprint">Paper: mark a player who signed a paper waiver at the desk. Reset removes a signature so the player can sign again. Passcode required.</div>';
+  h += '<div class="pfoot noprint">Paper: mark a player who signed a paper waiver at the desk. Reset removes a signature so the player can sign again. Looks fine clears a contact check. Passcode required.</div>';
   return h + '</div><div class="pad noprint"></div>';
 }
 
 function wvCsv(t) {
   var sg = wvSigned(t), q = function (s) { return '"' + String(s == null ? "" : s).replace(/"/g, '""') + '"'; };
-  var lines = [["Player", "Divisions", "Team", "Status", "Signed at", "Signature", "Minor", "Guardian", "Email", "Phone", "Emergency contact", "Emergency phone", "IP", "Device", "Waiver version"].map(q).join(",")];
+  var lines = [["Player", "Divisions", "Team", "Status", "Signed at", "Signature", "Minor", "Guardian", "Email", "Phone", "Emergency contact", "Emergency phone", "Confirmed by", "Contact check", "IP", "Device", "Waiver version"].map(q).join(",")];
   wvPlayers(t).forEach(function (p) {
     var w = sg[wvKey(p.name)] || {};
-    lines.push([p.name, p.divs.join("; "), p.teams.join("; "), !w.at ? "Missing" : w.paper ? "Paper" : "Signed", w.at ? new Date(w.at).toISOString() : "", w.sig, w.minor ? "Yes" : "", w.guardian, w.email, w.phone, w.ecName, w.ecPhone, w.ip, w.ua, w.ver].map(q).join(","));
+    lines.push([p.name, p.divs.join("; "), p.teams.join("; "), !w.at ? "Missing" : w.paper ? "Paper" : "Signed", w.at ? new Date(w.at).toISOString() : "", w.sig, w.minor ? "Yes" : "", w.guardian, w.email, w.phone, w.ecName, w.ecPhone, w.verified === "email" ? "Email code" : w.verified === "desk" ? "Organizer at desk" : "", w.flag ? "Same " + w.flag.join(" and ") + " as " + (w.flagWith || []).join("; ") : w.flagOk ? "Checked" : "", w.ip, w.ua, w.ver].map(q).join(","));
   });
   var blob = new Blob([lines.join("\r\n")], { type: "text/csv" }), a = document.createElement("a");
   a.href = URL.createObjectURL(blob); a.download = (t.name || "tournament").replace(/[^a-z0-9]+/gi, "-") + "-waivers.csv";
@@ -193,6 +249,23 @@ document.addEventListener("click", function (e) {
     return;
   }
   if (act === "wvcsv") { if (t) wvCsv(t); return; }
+  if (act === "wvflagok") {
+    if (!t) return;
+    return needPin(function () { post({ action: "waiverFlagOk", tournamentId: t.id, player: val }, "Marked as checked"); });
+  }
+  if (act === "wvcode") {
+    if (!t || S.wvCodeBusy) return;
+    var cw = S.wv, cem = String(cw.email || "").trim();
+    var cerr = !String(cw.player || "").trim() ? "Select your name" : !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cem) ? "Type a valid email first" : "";
+    if (cerr) { toast(cerr, 2400); return; }
+    S.wvCodeBusy = true; render();
+    return wvApi({ action: "waiverCode", tournamentId: t.id, player: String(cw.player).trim(), email: cem }).then(function (r) {
+      S.wvCodeBusy = false;
+      if (r.status === 200) { cw.codeSent = cem.toLowerCase(); cw.code = ""; toast("Code sent \u2014 check your email", 2600); }
+      else toast(wvCap(r.j.error || "Couldn't send the code"), 3200);
+      render();
+    });
+  }
   if (act === "wvpaper" || act === "wvclear") {
     if (!t) return;
     return needPin(function () { post({ action: act === "wvpaper" ? "waiverPaper" : "waiverClear", tournamentId: t.id, player: val }, act === "wvpaper" ? "Marked as paper waiver" : "Waiver reset"); });
@@ -204,24 +277,50 @@ document.addEventListener("click", function (e) {
     var err = !trim(w.player) ? "Select your name" : (w.minor && !trim(w.guardian)) ? "Parent / guardian name needed" :
       !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em) ? "A valid email is needed" : !trim(w.phone) ? "Phone number needed" :
       (!trim(w.ecName) || !trim(w.ecPhone)) ? "Emergency contact and phone needed" : trim(w.sig).length < 3 ? "Type your full name to sign" :
+      !wvSigOk(w.sig, w.minor ? w.guardian : w.player) ? (w.minor ? "The signature must match the parent or guardian name" : "Sign with your name as registered: " + trim(w.player)) :
+      (!wvDesk() && w.codeSent !== em.toLowerCase()) ? "Tap \u201cEmail me a code\u201d first" :
+      (!wvDesk() && !/^\d{6}$/.test(trim(w.code))) ? "Enter the 6-digit code from your email" :
       !w.agree ? "Tick the box to agree" : "";
-    if (err) { toast(err, 2400); return; }
+    if (err) { toast(err, 2600); return; }
     S.wvBusy = true; render();
-    post({ action: "signWaiver", tournamentId: t.id, player: trim(w.player), sig: trim(w.sig), email: em, phone: trim(w.phone), ecName: trim(w.ecName), ecPhone: trim(w.ecPhone), minor: !!w.minor, guardian: w.minor ? trim(w.guardian) : "", agree: true, ver: wvHash(waiverText(t)) })
-      .then(function (d) {
+    wvApi({ action: "signWaiver", tournamentId: t.id, player: trim(w.player), sig: trim(w.sig), email: em, phone: trim(w.phone), ecName: trim(w.ecName), ecPhone: trim(w.ecPhone),
+      minor: !!w.minor, guardian: w.minor ? trim(w.guardian) : "", agree: true, ver: wvHash(waiverText(t)), code: wvDesk() ? "" : trim(w.code), shared: val === "shared" && !!w.clash })
+      .then(function (r) {
         S.wvBusy = false;
-        if (d) { S.wvDone = { player: trim(w.player), at: Date.now() }; window.scrollTo(0, 0); }
+        if (r.status === 200) {
+          if (r.j.db) { S.db = upgradeDb(r.j.db); cacheDb(); S.sync = "live"; }
+          S.wvDone = { player: trim(w.player), at: Date.now() }; window.scrollTo(0, 0);
+        } else if (r.j.clash) { w.clash = r.j.clash; }
+        else {
+          if (r.j.field === "code" && S.unlocked) w.forceCode = true;   // the organizer sign-in had expired
+          toast(wvCap(r.j.error || "Not signed \u2014 try again"), 3400);
+        }
         render();
       });
   }
 });
 document.addEventListener("input", function (e) {
   var el = e.target.closest("[data-wv]"); if (!el || !S.wv) return;
-  S.wv[el.getAttribute("data-wv")] = el.value;
+  var k = el.getAttribute("data-wv");
+  S.wv[k] = el.value;
+  // Patch the boxes in place: a full redraw would drop the cursor while typing.
+  if ((k === "email" || k === "phone") && S.wv.clash) {
+    S.wv.clash = null;
+    var cb = document.querySelector("[data-wvclashbox]"); if (cb) cb.innerHTML = "";
+    var sb = document.querySelector('[data-act="wvsign"]'); if (sb) { sb.removeAttribute("data-val"); sb.textContent = "Sign waiver"; }
+  }
+  if (k === "email") { var kb = document.querySelector("[data-wvcodebox]"); if (kb) kb.innerHTML = wvCodeBox(S.wv); }
+  if (k === "sig" || k === "guardian") {
+    var hint = document.querySelector("[data-wvsighint]"); if (!hint) return;
+    var f = S.wv, who = f.minor ? String(f.guardian || "").trim() : f.player;
+    var bad = String(f.sig || "").trim().length >= 3 && who && !wvSigOk(f.sig, who);
+    hint.className = "fnote" + (bad ? " bad" : ""); hint.innerHTML = wvSigHint(f, bad);
+  }
 });
 document.addEventListener("change", function (e) {
   var el = e.target.closest("select[data-wv]"); if (!el || !S.wv) return;
   S.wv[el.getAttribute("data-wv")] = el.value;
+  if (el.getAttribute("data-wv") === "player") { S.wv.codeSent = ""; S.wv.code = ""; S.wv.clash = null; render(); }
 });
 
 

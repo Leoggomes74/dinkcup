@@ -199,6 +199,8 @@ don't touch the database at all, not even the passcode counters.
 | Registration / waitlist, per device | 8 per 10 minutes |
 | Comments, per device | 6 per 10 minutes |
 | Waiver signatures, per device | 30 per 10 minutes |
+| Waiver code requests, per device | 10 per 10 minutes |
+| Waiver codes to one email | 4 per hour (150 per club per hour) |
 | Comment emails to the director, total | 30 per hour |
 
 Organizers (correct passcode) are never held by the form limits. Players on
@@ -356,3 +358,18 @@ When someone posts on **Say**, the tournament's director (from the director mast
 Set `RESEND_API_KEY` and `MAIL_FROM` instead. Gmail is used if both are set.
 
 Without either, comments still post — no email is sent.
+
+## Waiver signing checks
+
+- **Signature = signer's name:** the typed signature must have the same first and last word as the
+  player's registered name (the parent's name for a minor), with every word of the name in order;
+  a middle name or initial is allowed. Checked on the page and on the server.
+- **Email code:** `waiverCode` (open) emails a 6-digit code to the signer (Gmail or Resend
+  settings needed). It is stored hashed at `org:<slug>:wvcode:<tournament>:<player>` for 15
+  minutes, 5 tries, and works once. `signWaiver` needs it (`code`) unless an organizer is signed
+  in, which records `verified: "desk"` instead of `"email"`.
+- **Shared contacts:** if the email or phone is already used by another club player or another
+  waiver in the club, `signWaiver` answers 409 with `clash` (no names). Signing again with
+  `shared: true` saves the waiver with `flag` and `flagWith` (organizers only). Records show
+  "Check contacts"; `waiverFlagOk` clears it.
+- `MAIL_OUTBOX_KEY` is for tests only (emails go to a Redis list). Never set it on Vercel.
