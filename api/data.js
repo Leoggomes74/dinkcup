@@ -238,7 +238,82 @@ function orgSpace(rec) {
   const p = "org:" + rec.slug + ":";
   return { org: rec.slug, name: rec.name, dbKey: p + "db", stampKey: p + "updated", backupPrefix: p + "backup:", keyPrefix: p, rec };
 }
-const freshOrgDb = () => ({ v: 3, tournaments: [], eventTypes: DEFAULT_TYPES.map(t => ({ ...t })), directors: [], themes: [], defaultId: null });
+const freshOrgDb = () => ({ v: 3, tournaments: [], eventTypes: DEFAULT_TYPES.map(t => ({ ...t })), directors: [], themes: [], players: [], defaultId: null });
+
+// ---- Player Master (one list per club) ---------------------------------------
+// Teams keep their players' names (every screen uses them) plus, in step, the ids
+// of the club's player records: team.pids[i] belongs to team.players[i]. Every save
+// of a club links each name to a record, matched ignoring capitals, accents and
+// punctuation ("José Castillo" = "jose castillo"), and creates a record for a new
+// name. Contact details and rating live only on the record and only organizers see them.
+const normName = s => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+const RATING_RE = /^(?:[1-7](?:\.\d{1,3})?|8(?:\.0{1,3})?)$/;
+function eachEntry(db, fn) {
+  for (const t of db.tournaments || []) for (const e of t.events || [])
+    for (const r of [...(e.teams || []), ...(e.waitlist || [])]) fn(r, e, t);
+}
+function linkPlayers(db) {
+  db.players = Array.isArray(db.players) ? db.players : [];
+  const byId = new Map(db.players.map(p => [p.id, p])), byName = new Map();
+  db.players.forEach(p => { const k = normName(p.name); if (k && !byName.has(k)) byName.set(k, p); });
+  const resolve = (name, pid) => {
+    const k = normName(name); if (!k) return null;
+    const cur = pid && byId.get(pid);
+    if (cur && normName(cur.name) === k) return cur;
+    let p = byName.get(k);
+    if (!p) {
+      p = { id: rid("pl"), name: String(name).trim().slice(0, 40), created: Date.now() };
+      db.players.push(p); byId.set(p.id, p); byName.set(k, p);
+    }
+    return p;
+  };
+  eachEntry(db, r => {
+    const ps = Array.isArray(r.players) ? r.players : [];
+    r.pids = ps.map((n, i) => { const p = resolve(n, Array.isArray(r.pids) ? r.pids[i] : ""); return p ? p.id : ""; });
+  });
+}
+// Fills empty contact details from signed waivers, newest first. Never overwrites.
+function fillFromWaivers(db, onlyPlayer) {
+  const byName = new Map((db.players || []).map(p => [normName(p.name), p]));
+  const ws = [];
+  for (const t of db.tournaments || []) for (const w of t.waivers || []) if (w && !w.paper) ws.push(w);
+  ws.sort((x, y) => (y.at || 0) - (x.at || 0));
+  for (const w of ws) {
+    const p = byName.get(normName(w.player)); if (!p || (onlyPlayer && p !== onlyPlayer)) continue;
+    if (!p.email && w.email) p.email = w.email;
+    if (!p.phone && w.phone) p.phone = w.phone;
+    if (!p.ecName && w.ecName) { p.ecName = w.ecName; if (!p.ecPhone && w.ecPhone) p.ecPhone = w.ecPhone; }
+  }
+}
+// Every place a player's name is written gets the target's name: teams and waitlists
+// (by id), automatic team names, byes, mixer schedules and waivers (by any spelling used).
+function retargetPlayer(db, fromIds, target) {
+  const norms = new Set();
+  (db.players || []).forEach(p => { if (fromIds.has(p.id)) norms.add(normName(p.name)); });
+  eachEntry(db, r => (r.players || []).forEach((n, i) => { if (Array.isArray(r.pids) && fromIds.has(r.pids[i])) norms.add(normName(n)); }));
+  norms.delete("");
+  const swap = v => (typeof v === "string" && norms.has(normName(v)) ? target.name : v);
+  const deep = v => Array.isArray(v) ? v.map(deep) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, deep(x)])) : swap(v);
+  for (const t of db.tournaments || []) {
+    for (const e of t.events || []) {
+      const auto = e.format === "mixer" || t.requireTeamName === false;
+      for (const r of [...(e.teams || []), ...(e.waitlist || [])]) {
+        const before = r.name;
+        r.players = (r.players || []).map((n, i) => {
+          const hit = (Array.isArray(r.pids) && fromIds.has(r.pids[i])) || norms.has(normName(n));
+          if (hit) { if (!Array.isArray(r.pids)) r.pids = []; r.pids[i] = target.id; return target.name; }
+          return n;
+        });
+        if (auto && r.players.length) {
+          r.name = r.players.join(" / ");
+          if (Array.isArray(e.byeTeams)) e.byeTeams = e.byeTeams.map(b => b === before ? r.name : b);
+        }
+      }
+      if (e.mixSched) e.mixSched = deep(e.mixSched);
+    }
+    if (Array.isArray(t.waivers)) t.waivers.forEach(w => { if (w && norms.has(normName(w.player))) w.player = target.name; });
+  }
+}
 
 // Each record read from KV remembers where it came from and the save stamp it
 // was read at; writeRecord only saves if nobody else has saved since
@@ -265,6 +340,11 @@ async function readDb(space) {
   if (!db || !Array.isArray(db.tournaments)) throw new Error("stored data is unreadable; not overwriting it (restore a backup)");
   BASE.set(db, { space, stamp });
   if (db.v !== 3) { upgrade(db); await writeDb(db); }
+  // A club without a player list yet gets one built from its tournaments.
+  if (space.org && !Array.isArray(db.players)) {
+    linkPlayers(db); fillFromWaivers(db);
+    if (!READ_ONLY) await writeDb(db);
+  }
   return { db, t: Number(BASE.get(db).stamp) || 0 };
 }
 
@@ -274,6 +354,8 @@ function pub(db, isAdmin) {
   return { ...db,
     // Directors' emails are private: the public only sees their names.
     directors: (db.directors || []).map(d => ({ id: d.id, first: d.first, last: d.last })),
+    // Club players: names only. Contact details and ratings are for organizers.
+    players: (db.players || []).map(p => ({ id: p.id, name: p.name })),
     tournaments: (db.tournaments || []).map(x => { const { scorePin, waivers, ...rest } = x; return { ...rest, waivers: (waivers || []).map(w => ({ player: w.player, at: w.at, paper: !!w.paper })) }; }) };
 }
 
@@ -304,6 +386,7 @@ async function writeRecord(obj, dataKey, stampKey, backupPrefix) {
 async function writeDb(db) {
   if (!BASE.has(db)) throw new Error("writeDb: db was not read first");
   const sp = BASE.get(db).space;
+  if (sp.org) linkPlayers(db);
   return writeRecord(db, sp.dbKey, sp.stampKey, sp.backupPrefix);
 }
 
@@ -686,6 +769,7 @@ async function handleOrgAdmin(req, res, body, attempt) {
     const clash = (copy.tournaments || []).find(t => t.scorePin && passMatches(rec.pass, String(t.scorePin)));
     if (clash) return res.status(409).json({ error: "\u201c" + clash.name + "\u201d has a results passcode equal to this club\u2019s organizer passcode. Change the club\u2019s passcode first; nothing was copied." });
     copy.copiedFromOriginal = new Date().toISOString();
+    linkPlayers(copy); fillFromWaivers(copy);
     BASE.set(copy, { space: sp, stamp: null });
     await writeDb(copy);
     await kv(["SET", MOVED_KEY, rec.slug]);
@@ -785,6 +869,59 @@ async function handlePost(space, req, res, body, attempt) {
       return res.status(200).json({ t, db: pub(db, isAdmin), id: newId });
     }
 
+    // ---- club player master list (organizers) ----------------------------------------
+    if (a === "playerAdd" || a === "playerUpdate" || a === "playerMerge" || a === "playerDelete" || a === "playerNotDup") {
+      if (!space.org) return res.status(409).json({ error: "player lists belong to clubs" });
+      linkPlayers(db);
+      const P = db.players, byId = id => P.find(p => p.id === clean(id, 24));
+      const fields = () => {
+        const out = { name: clean(body.name, 40), email: clean(body.email, 80), phone: clean(body.phone, 30),
+          ecName: clean(body.ecName, 60), ecPhone: clean(body.ecPhone, 30), rating: clean(body.rating, 5) };
+        if (!out.name) return [null, "the player needs a name"];
+        if (out.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(out.email)) return [null, "check the email address"];
+        if (out.rating && !RATING_RE.test(out.rating)) return [null, "rating must be a number from 1.0 to 8.0"];
+        return [out, ""];
+      };
+      const nameTaken = (name, exceptId) => P.find(p => p.id !== exceptId && normName(p.name) === normName(name));
+      let id = "";
+      if (a === "playerAdd") {
+        const [f, err] = fields(); if (err) return res.status(400).json({ error: err });
+        const other = nameTaken(f.name); if (other) return res.status(409).json({ error: "\u201c" + other.name + "\u201d is already in the list" });
+        const p = { id: rid("pl"), created: Date.now() }; Object.keys(f).forEach(k => { if (f[k]) p[k] = f[k]; });
+        P.push(p); id = p.id;
+      } else if (a === "playerUpdate") {
+        const p = byId(body.id); if (!p) return res.status(404).json({ error: "no such player" });
+        const [f, err] = fields(); if (err) return res.status(400).json({ error: err });
+        const other = nameTaken(f.name, p.id); if (other) return res.status(409).json({ error: "\u201c" + other.name + "\u201d already has that name \u2014 merge the two instead" });
+        ["email", "phone", "ecName", "ecPhone", "rating"].forEach(k => { if (f[k]) p[k] = f[k]; else delete p[k]; });
+        if (f.name !== p.name) { retargetPlayer(db, new Set([p.id]), { id: p.id, name: f.name }); p.name = f.name; }
+        id = p.id;
+      } else if (a === "playerMerge") {
+        const from = byId(body.id), into = byId(body.into);
+        if (!from || !into) return res.status(404).json({ error: "no such player" });
+        if (from === into) return res.status(400).json({ error: "pick two different players" });
+        retargetPlayer(db, new Set([from.id]), into);
+        ["email", "phone", "ecName", "ecPhone", "rating"].forEach(k => { if (!into[k] && from[k]) into[k] = from[k]; });
+        db.players = P.filter(p => p !== from);
+        db.notDup = (db.notDup || []).filter(k => !k.split("|").includes(from.id));
+        id = into.id;
+      } else if (a === "playerDelete") {
+        const p = byId(body.id); if (!p) return res.status(404).json({ error: "no such player" });
+        let used = false; eachEntry(db, r => { if ((r.pids || []).includes(p.id)) used = true; });
+        if (used) return res.status(409).json({ error: "this player is on a team \u2014 merge them into another player instead" });
+        db.players = P.filter(x => x !== p);
+        db.notDup = (db.notDup || []).filter(k => !k.split("|").includes(p.id));
+      } else {
+        const x = byId(body.id), y = byId(body.into); if (!x || !y) return res.status(404).json({ error: "no such player" });
+        const key = [x.id, y.id].sort().join("|");
+        db.notDup = Array.isArray(db.notDup) ? db.notDup : [];
+        if (!db.notDup.includes(key)) db.notDup.push(key);
+        if (db.notDup.length > 2000) db.notDup = db.notDup.slice(-2000);
+      }
+      const t = await writeDb(db);
+      return res.status(200).json({ t, db: pub(db, isAdmin), id });
+    }
+
     // ---- tournament director master list ---------------------------------------
     if (a === "addDirector" || a === "updateDirector" || a === "removeDirector") {
       db.directors = Array.isArray(db.directors) ? db.directors : [];
@@ -838,6 +975,7 @@ async function handlePost(space, req, res, body, attempt) {
           ip: String(req.headers["x-forwarded-for"] || "").split(",")[0].trim().slice(0, 45),
           ua: String(req.headers["user-agent"] || "").slice(0, 160)
         });
+        if (space.org) { linkPlayers(db); const pl = (db.players || []).find(p => normName(p.name) === normName(hit)); if (pl) fillFromWaivers(db, pl); }
       } else if (a === "waiverPaper") {
         if (!prev) tour.waivers.push({ id: rid("wv"), player: hit, paper: true, at: Date.now() });
       } else {
@@ -858,7 +996,9 @@ async function handlePost(space, req, res, body, attempt) {
       if (ev.regOpen === false) return res.status(409).json({ error: "registration is closed for this event" });
       const type = (db.eventTypes || []).find(x => x.id === ev.eventTypeId);
       const mixR = ev.format === "mixer", single = mixR || (type ? !!type.singles : false);
-      const p1 = clean(body.p1, 40), p2 = mixR ? "" : clean(body.p2, 40);
+      // A name that matches a club player is saved with the club's spelling.
+      const canon = n => { if (!n || !space.org) return n; const k = normName(n); const hit = (db.players || []).find(p => normName(p.name) === k); return hit ? hit.name : n; };
+      const p1 = canon(clean(body.p1, 40)), p2 = mixR ? "" : canon(clean(body.p2, 40));
       if (!p1 || (!single && !p2)) return res.status(400).json({ error: single ? "player name is required" : "your name and your partner's name are required" });
       const name = tour.requireTeamName === false || mixR ? (single ? p1 : (p1 + " / " + p2)) : clean(body.team, 40);
       if (tour.requireTeamName !== false && !mixR && !name) return res.status(400).json({ error: "name, player and partner are required" });
@@ -908,7 +1048,8 @@ async function handlePost(space, req, res, body, attempt) {
         if (tour.regActive === false) return res.status(409).json({ error: "registration is closed for this tournament" });
         if (ev.regOpen === false) return res.status(409).json({ error: "registration is closed for this event" });
         if (ev.teams.length < cap) return res.status(409).json({ error: "there are still spots open — register normally" });
-        const wp1 = clean(body.p1, 40), wp2 = mixW ? "" : clean(body.p2, 40);
+        const canonW = n => { if (!n || !space.org) return n; const k = normName(n); const hit = (db.players || []).find(p => normName(p.name) === k); return hit ? hit.name : n; };
+        const wp1 = canonW(clean(body.p1, 40)), wp2 = mixW ? "" : canonW(clean(body.p2, 40));
         if (!wp1 || (!single && !wp2)) return res.status(400).json({ error: single ? "player name is required" : "your name and your partner's name are required" });
         const name = tour.requireTeamName === false || mixW ? (single ? wp1 : (wp1 + " / " + wp2)) : clean(body.team, 40);
         if (tour.requireTeamName !== false && !mixW && !name) return res.status(400).json({ error: "name, player and partner are required" });
