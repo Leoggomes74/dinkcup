@@ -470,6 +470,8 @@ function sanitizeEvent(body, existing, requireTeamName) {
     mixGames: Math.max(1, Math.min(30, parseInt(body.mixGames, 10) || 5)),
     mixSched: existing && existing.mixSched ? existing.mixSched : null,
     advancePerBracket: Math.max(1, Math.min(16, parseInt(body.advancePerBracket, 10) || 1)),
+    // How many times each pair in a pool plays (pool play only; 1 = single round robin).
+    poolRepeat: body.format === "elim" || mixer ? 1 : Math.max(1, Math.min(4, parseInt(body.poolRepeat, 10) || 1)),
     regOpen: body.regOpen !== false,
     maxTeams: Math.max(0, Math.min(32, parseInt(body.maxTeams, 10) || 0)),
     poolCount: mixer ? 1 : Math.max(1, Math.min(8, parseInt(body.poolCount, 10) || 1)),
