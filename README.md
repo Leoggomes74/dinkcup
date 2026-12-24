@@ -386,6 +386,11 @@ Without either, comments still post — no email is sent.
 - **Teams:** every team has `club` (a member club's slug). Both players must play for that
   club: a name on another member club's list is refused (server and page). Guests on no list
   are allowed once a club is picked. Checked on registration, waitlist, quick edit and setup save.
+- **Guests join their club's list:** after a registration or waitlist entry is saved, each guest
+  (a name on no member club's list) is added to the picked club's player list with
+  `review: { from, org, tour, at }` — names only. That club's Club players screen shows them as
+  **New** with Keep / Fix or merge / Delete (`playerReviewOk` with `ids` or `all`); saving the
+  player's page also counts as reviewed. Teams added by organizers in setup are not copied.
 - **Pools:** registration and promotion from the waitlist put a team in the pool with fewest
   teams of its club, keeping pool sizes even; **Redistribute pools** deals each club's teams
   around the pools. Setup warns when a pool has two teams of the same club.
@@ -394,3 +399,13 @@ Without either, comments still post — no email is sent.
   played; semifinal losers share 3rd when there is no third-place match) and match-win points.
   Ties: more match wins, then point difference. The winning club is named once every division
   is decided. In individual round robins each game win is shared by the two winners' clubs.
+
+## Join link (players add themselves)
+
+- `/<club>?join` opens a form: full name, email, phone (required); emergency contact and skill
+  rating (optional); consent box. The email is confirmed with a 6-digit code (`joinCode`, then
+  `joinClub`; 15 minutes, 5 tries, one use; at most 4 codes an hour per email, 150 per club).
+- A new name is added to the club's player list with `review: { join: true, at }`. A name already
+  on the list is not changed: the details go to `review.pending`, and the organizer accepts them
+  with **Use these details** on the player's page (then Save) or dismisses them.
+- Club players shows the link (Share / Copy). Inter-clubs don't take sign-ups.

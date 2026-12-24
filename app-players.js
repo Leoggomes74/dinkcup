@@ -117,7 +117,7 @@ function plRow(p, hist) {
   bits.push(n ? n + (n === 1 ? " tournament" : " tournaments") + (h.last ? " \u00b7 last " + fmtDate(h.last) : "") : "No tournaments yet");
   return '<button class="plrow" data-pact="edit" data-id="' + esc(p.id) + '">' +
     '<span class="plname">' + esc(p.name) + '</span>' +
-    (p.rating ? '<span class="chip ev">' + esc(p.rating) + '</span>' : '') +
+    (p.review ? '<span class="chip plnew">New</span>' : p.rating ? '<span class="chip ev">' + esc(p.rating) + '</span>' : '') +
     '<span class="plmeta">' + esc(bits.join("")) + (p.email || p.phone ? ' \u00b7 contact on file' : '') + '</span></button>';
 }
 function fmtDate(d) {
@@ -152,6 +152,7 @@ function viewPlayerList() {
     }
     h += '</div>';
   }
+  h += plReviewHtml() + plJoinBox();
   var copied = plCopiedCount();
   if (copied) h += '<div class="plclean"><b>' + copied + ' player' + (copied === 1 ? ' has' : 's have') + ' contact details copied from waivers.</b> ' +
     'An earlier version copied them automatically, and a waiver can carry someone else\u2019s details. Clear them, then fill in what\u2019s right from each player\u2019s page, where their waivers are listed.' +
@@ -162,6 +163,45 @@ function viewPlayerList() {
   return h;
 }
 
+function plReviewNote(p) {
+  var r = p.review || {}, when = r.at ? ' on ' + esc(plDay(r.at)) : '';
+  if (r.join && r.pending && Object.keys(r.pending).length) {
+    var lab = { email: 'Email', phone: 'Phone', ecName: 'Emergency contact', ecPhone: 'Emergency phone', rating: 'Skill rating' };
+    return '<div class="plclean"><b>Sent new details with the join link' + when + '.</b> Someone using this name joined with a confirmed email. Check they\u2019re right before using them:' +
+      '<dl class="pljoin">' + Object.keys(lab).filter(function (k) { return r.pending[k]; }).map(function (k) { return '<dt>' + lab[k] + '</dt><dd>' + esc(r.pending[k]) + '</dd>'; }).join('') + '</dl>' +
+      '<button class="tbtn go" data-pact="usejoin">Use these details</button> <button class="tbtn" data-pact="rvok" data-id="' + esc(p.id) + '">Dismiss</button></div>';
+  }
+  if (r.join) return '<div class="plclean"><b>Joined with the club link' + when + '.</b> The details below are what they typed, with a confirmed email. Fix anything if needed and tap Save to keep them, or delete them.</div>';
+  return '<div class="plclean"><b>New from an inter-club tournament.</b> Added when they registered for ' + esc(r.tour || 'an inter-club tournament') +
+    (r.from ? ' (' + esc(r.from) + ')' : '') + when + '. Fix the name if needed and tap Save to keep them, merge them into an existing player below, or delete them.</div>';
+}
+// The club's join link: organizers share it so players add themselves.
+function jnLink() { return location.origin + "/" + encodeURIComponent(DC.org || "") + "?join"; }
+function plJoinBox() {
+  if (!DC.org || DC.inter) return '';
+  return '<div class="pljoinbox"><b>Join link</b><span>Send it to your players: they add themselves with their name and contact details, confirmed by a code sent to their email. New players appear here to review.</span>' +
+    '<code>' + esc(jnLink()) + '</code><div class="pldacts"><button class="tbtn go" data-pact="joinshare">Share link</button><button class="tbtn" data-pact="joincopy">Copy</button></div></div>';
+}
+// Players added by inter-club registrations (guests who picked this club).
+function plReviewHtml() {
+  var rv = plList().filter(function (p) { return p.review; });
+  if (!rv.length) return '';
+  var h = '<div class="plreview"><div class="plrvhead"><b>' + rv.length + ' player' + (rv.length === 1 ? '' : 's') + ' to review</b>' +
+    (rv.length > 1 ? '<button class="tbtn go" data-pact="rvall">Keep all</button>' : '') + '</div>' +
+    '<div class="fnote">Added by players themselves: with the club\u2019s join link, or by registering for an inter-club tournament as ' + esc(DC.name || 'this club') + ' players. ' +
+    'Keep each one, fix the spelling (or merge with an existing player) from their page, or delete them.</div>';
+  rv.forEach(function (p) {
+    var r = p.review || {}, pend = r.pending && Object.keys(r.pending).length;
+    var src = r.join ? (pend ? 'Already on the list \u2014 sent new contact details with the join link' : 'Joined with the club link') : [r.tour, r.from].filter(Boolean).join(' \u00b7 ');
+    h += '<div class="plrv"><div class="plrvn"><b>' + esc(p.name) + '</b><span>' + esc(src) + (r.at ? ' \u00b7 ' + esc(plDay(r.at)) : '') + '</span></div>' +
+      '<div class="pldacts">' + (pend
+        ? '<button class="tbtn go" data-pact="edit" data-id="' + esc(p.id) + '">Review details</button><button class="tbtn" data-pact="rvok" data-id="' + esc(p.id) + '">Dismiss</button>'
+        : '<button class="tbtn go" data-pact="rvok" data-id="' + esc(p.id) + '">Keep</button>' +
+          '<button class="tbtn" data-pact="edit" data-id="' + esc(p.id) + '">Fix or merge</button>' +
+          '<button class="tbtn danger" data-pact="rvdel" data-id="' + esc(p.id) + '">Delete</button>') + '</div></div>';
+  });
+  return h + '</div>';
+}
 function plField(key, label, type, extra) {
   var v = PL.draft[key] || "";
   return '<div class="fsec"><label for="pf' + key + '">' + label + '</label><input type="' + (type || "text") + '" id="pf' + key + '" data-pf="' + key + '" value="' + esc(v) + '"' + (extra || "") + '></div>';
@@ -171,6 +211,7 @@ function viewPlayerEdit() {
   if (!isNew && !p) { PL.edit = null; return viewPlayerList(); }
   var h = masthead(isNew ? "New player" : esc(p.name), "Club players \u00b7 organizers only", true);
   h += '<button class="tbtn" style="margin:12px 16px 0" data-pact="list">\u2039 All players</button>';
+  if (p && p.review) h += plReviewNote(p);
   h += '<div class="admform">' +
     plField("name", "Name", "text", ' maxlength="40" autocomplete="off"') +
     '<div class="fsec two"><div><label for="pfemail">Email</label><input type="email" id="pfemail" data-pf="email" value="' + esc(PL.draft.email || "") + '" maxlength="80" autocomplete="off"></div>' +
@@ -271,6 +312,27 @@ document.addEventListener("click", function (e) {
       needPin(function () { post({ action: "playerClearWaiverCopies" }).then(function (r) { if (r && r.cleared) toast("Cleared details from " + r.cleared.players + " player" + (r.cleared.players === 1 ? "" : "s"), 2600); }); });
     });
   }
+  if (a === "usejoin") {
+    var jp = plById(PL.edit); if (!jp || !PL.draft || !jp.review || !jp.review.pending) return;
+    Object.keys(jp.review.pending).forEach(function (k) { PL.draft[k] = jp.review.pending[k]; });
+    window.scrollTo(0, 0); render(); toast("Filled in \u2014 tap Save to keep them", 2600); return;
+  }
+  if (a === "joincopy" || a === "joinshare") {
+    var url = jnLink();
+    if (a === "joinshare" && navigator.share) { navigator.share({ title: "Join " + (DC.name || "the club"), url: url }).catch(function () {}); return; }
+    if (navigator.clipboard) navigator.clipboard.writeText(url).then(function () { toast("Join link copied"); }, function () { toast(url, 4000); });
+    else toast(url, 4000);
+    return;
+  }
+  if (a === "rvok" || a === "rvall") {
+    return needPin(function () { post(a === "rvall" ? { action: "playerReviewOk", all: true } : { action: "playerReviewOk", ids: [id] }, a === "rvall" ? "All kept" : "Kept"); });
+  }
+  if (a === "rvdel") {
+    var rp = plById(id); if (!rp) return;
+    return plConfirm("Delete \u201c" + rp.name + "\u201d?", "They are removed from this club\u2019s player list. Their inter-club registration is not changed.", "Delete", function () {
+      needPin(function () { post({ action: "playerDelete", id: rp.id }, "Player deleted"); });
+    });
+  }
   if (a === "notdup") return needPin(function () { post({ action: "playerNotDup", id: id, into: into }, "Marked as different players"); });
   if (a === "delete") {
     var dp = plById(PL.edit); if (!dp) return;
@@ -304,3 +366,79 @@ function plSuggest(root) {
   }
   for (var i = 0; i < inputs.length; i++) { inputs[i].setAttribute("list", "dcplayers"); inputs[i].setAttribute("autocomplete", "off"); }
 }
+
+// ---- join the club: the page a player opens from the join link --------------------
+function jnBlank() { return { name: "", email: "", phone: "", ecName: "", ecPhone: "", rating: "", consent: false, code: "", codeSent: "", done: null }; }
+function jnCodeBox(f) {
+  var em = String(f.email || "").trim().toLowerCase(), sent = f.codeSent && f.codeSent === em;
+  var h = '<div class="fsec"><label>Confirm your email</label>';
+  if (!sent) return h + '<button type="button" class="fbtn ghost wide"' + (S.jnBusy ? ' disabled' : '') + ' data-act="jncode">' + (S.jnBusy ? 'Sending\u2026' : 'Email me a 6-digit code') + '</button>' +
+    '<div class="fnote">We email a code to the address above to make sure it\u2019s yours.</div></div>';
+  return h + '<input type="text" class="wvcodein" data-jn="code" value="' + esc(f.code) + '" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6-digit code">' +
+    '<div class="fnote">Code sent to <b>' + esc(em) + '</b>. It expires in 15 minutes. Not there? Check spam, or <button type="button" class="linkbtn" data-act="jncode">send a new code</button>.</div></div>';
+}
+function viewJoin() {
+  var f = S.join || (S.join = jnBlank());
+  var h = masthead("Join " + esc(DC.name || "the club"), "Club player list", false);
+  if (!DC.org || DC.inter) return h + '<div class="empty">This club doesn\u2019t take player sign-ups. Ask your club\u2019s organizers for the right link.</div>';
+  if (f.done) {
+    return h + '<div class="regbox"><div class="regh">\u2713 You\u2019re on the list</div><div class="regsub">' + esc(f.done.name) + '</div>' +
+      '<div class="fnote">' + (f.done.existing ? 'You were already on the club\u2019s list, so the organizers will check your new details before using them.' : 'The organizers may check your details. You can now register for the club\u2019s tournaments.') + '</div>' +
+      '<button class="fbtn wide" data-act="jnhome">See the club\u2019s tournaments</button></div><div class="pad"></div>';
+  }
+  var fld = function (k, label, type, extra) { return '<div><label>' + label + '</label><input type="' + type + '" data-jn="' + k + '" value="' + esc(f[k]) + '"' + (extra || '') + '></div>'; };
+  h += '<div class="fnote top">Add yourself to ' + esc(DC.name || 'the club') + '\u2019s player list once, and you\u2019re ready for its tournaments. Your contact details are seen only by the club\u2019s organizers.</div>';
+  h += '<div class="regbox"><div class="regh">Your details</div><div class="regsub">Takes about a minute</div>' +
+    '<div class="fsec"><label>Full name</label><input type="text" data-jn="name" value="' + esc(f.name) + '" maxlength="40" autocomplete="name" placeholder="First and last name"></div>' +
+    '<div class="fsec two" style="grid-template-columns:1fr 1fr">' + fld("email", "Email", "email", ' maxlength="80" autocomplete="email" placeholder="name@example.com"') + fld("phone", "Phone", "tel", ' maxlength="30" autocomplete="tel" placeholder="(555) 555-0123"') + '</div>' +
+    '<div class="fsec two" style="grid-template-columns:1fr 1fr">' + fld("ecName", "Emergency contact", "text", ' maxlength="60" placeholder="Name (optional)"') + fld("ecPhone", "Emergency phone", "tel", ' maxlength="30" placeholder="Optional"') + '</div>' +
+    '<div class="fsec"><label>Skill rating</label><input type="text" data-jn="rating" value="' + esc(f.rating) + '" inputmode="decimal" maxlength="5" placeholder="e.g. 3.5 (optional)" style="max-width:180px"></div>' +
+    '<div data-jncodebox>' + jnCodeBox(f) + '</div>' +
+    '<div class="fsec"><button type="button" class="wvagree' + (f.consent ? ' on' : '') + '" data-act="jnconsent"><span>' + (f.consent ? '\u2713' : '') + '</span>' +
+    'I agree that ' + esc(DC.name || 'the club') + '\u2019s organizers keep these details to run club events and contact me about them.</button></div>' +
+    '<button class="fbtn wide"' + (S.jnBusy ? ' disabled' : '') + ' data-act="jnsave">' + (S.jnBusy ? 'Saving\u2026' : 'Join ' + esc(DC.name || 'the club')) + '</button>' +
+    '<div class="fnote">Already played here? Join anyway with the same name: the organizers will check your details.</div></div>';
+  return h + '<div class="pad"></div>';
+}
+document.addEventListener("click", function (e) {
+  var b = e.target.closest && e.target.closest("[data-act]"); if (!b) return;
+  var act = b.getAttribute("data-act"); if (!/^jn/.test(act) || !S.join) return;
+  var f = S.join, trim = function (x) { return String(x || "").trim(); };
+  if (act === "jnconsent") { f.consent = !f.consent; return render(); }
+  if (act === "jnhome") { S.join = null; S.screen = "home"; history.replaceState(null, "", location.pathname); window.scrollTo(0, 0); return render(); }
+  var nameOk = trim(f.name).split(/\s+/).length >= 2, mailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trim(f.email));
+  if (act === "jncode") {
+    if (S.jnBusy) return;
+    var ce = !nameOk ? "Type your first and last name" : !mailOk ? "Type a valid email first" : "";
+    if (ce) { toast(ce, 2400); return; }
+    S.jnBusy = true; render();
+    return wvApi({ action: "joinCode", name: trim(f.name), email: trim(f.email) }).then(function (r) {
+      S.jnBusy = false;
+      if (r.status === 200) { f.codeSent = trim(f.email).toLowerCase(); f.code = ""; toast("Code sent \u2014 check your email", 2600); }
+      else toast(wvCap(r.j.error || "Couldn't send the code"), 3200);
+      render();
+    });
+  }
+  if (act === "jnsave") {
+    if (S.jnBusy) return;
+    var err = !nameOk ? "Type your first and last name" : !mailOk ? "A valid email is needed" : !trim(f.phone) ? "Phone number needed" :
+      (f.rating && !/^(?:[1-7](?:\.\d{1,3})?|8(?:\.0{1,3})?)$/.test(trim(f.rating))) ? "Rating must be a number from 1.0 to 8.0" :
+      f.codeSent !== trim(f.email).toLowerCase() ? "Tap \u201cEmail me a code\u201d first" : !/^\d{6}$/.test(trim(f.code)) ? "Enter the 6-digit code from your email" :
+      !f.consent ? "Tick the box to agree" : "";
+    if (err) { toast(err, 2600); return; }
+    S.jnBusy = true; render();
+    return wvApi({ action: "joinClub", name: trim(f.name), email: trim(f.email), phone: trim(f.phone), ecName: trim(f.ecName), ecPhone: trim(f.ecPhone), rating: trim(f.rating), code: trim(f.code), consent: true })
+      .then(function (r) {
+        S.jnBusy = false;
+        if (r.status === 200) { f.done = { name: trim(f.name), existing: !!r.j.existing }; S.toast = ""; window.scrollTo(0, 0); }
+        else toast(wvCap(r.j.error || "Not saved \u2014 try again"), 3400);
+        render();
+      });
+  }
+});
+document.addEventListener("input", function (e) {
+  var el = e.target; if (!el || !el.getAttribute || !S.join) return;
+  var k = el.getAttribute("data-jn"); if (!k) return;
+  S.join[k] = el.value;
+  if (k === "email") { var box = document.querySelector("[data-jncodebox]"); if (box) box.innerHTML = jnCodeBox(S.join); }
+});

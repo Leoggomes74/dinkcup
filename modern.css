@@ -401,3 +401,19 @@ a.fbtn{text-decoration:none;display:flex;align-items:center}
 @media (min-width:700px){.icboard,.icstrip{margin-left:22px;margin-right:22px}}
 @media (min-width:1080px){.icboard,.icstrip{margin-left:28px;margin-right:28px}}
 @media print{.icstrip{display:none}}
+/* players added by inter-club registrations */
+.chip.plnew{background:#fff1cc;color:#8a5a00;border-color:#e0a92a}
+.plreview{margin:12px 16px 0;border:2px solid var(--accent,#e0a92a);background:#fff8e6;border-radius:var(--r,14px);overflow:hidden}
+.plrvhead .tbtn{white-space:nowrap;flex:none}
+.plrvhead{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px 14px;font-size:14px}
+.plreview>.fnote{margin:0 14px 8px;padding:0;background:transparent}
+.plrv{border-top:1px solid #f0dfb0;padding:10px 14px}
+.plrvn b{display:block;font-size:15px}.plrvn span{display:block;font-size:12px;color:var(--n7);margin:2px 0 8px}
+@media (min-width:700px){.plreview{margin-left:22px;margin-right:22px}}
+/* join link */
+.pljoinbox{margin:12px 16px 0;padding:12px 14px;border:1.5px solid var(--n3);border-radius:var(--r,14px);background:var(--card,#fff)}
+.pljoinbox b{display:block;font-size:14px}.pljoinbox span{display:block;font-size:12.5px;color:var(--n7);margin:3px 0 8px;line-height:1.45}
+.pljoinbox code{display:block;font-size:12.5px;background:var(--soft,#eef3ec);padding:8px 10px;border-radius:8px;margin-bottom:10px;overflow-wrap:anywhere}
+.pljoin{display:grid;grid-template-columns:auto 1fr;gap:4px 10px;margin:8px 0 10px;font-size:14px}
+.pljoin dt{color:var(--n7);font-size:12px;font-weight:700;padding-top:2px}.pljoin dd{margin:0;overflow-wrap:anywhere}
+@media (min-width:700px){.pljoinbox{margin-left:22px;margin-right:22px}}

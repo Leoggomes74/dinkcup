@@ -1005,6 +1005,7 @@ function wvSaveText(f) {
 // ---- start ------------------------------------------------------------------
 function startApp() {
   (function () {
+    if (/[?&]join(=|&|$)/.test(location.search) && DC.org) { S.screen = "join"; S.join = jnBlank(); return; }
     var m = /[?&]waiver=([^&]+)/.exec(location.search);
     if (!m) return;
     S.tourId = decodeURIComponent(m[1]); S.screen = "waiver"; S.wvFrom = { screen: "event", tab: "teams" }; S.wv = wvBlank();
