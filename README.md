@@ -419,3 +419,8 @@ Without either, comments still post — no email is sent.
   or less), group play (`pool`/`mix` stages) against playoffs (every other stage), placings 1st–4th
   (same rules as inter-club scoring), streaks, last 10 results, partners and opponents, and one
   history row per division entered. A best-of-3 match counts once; its games count in Games.
+- **Finding cards:** **Player stats** on the club home (search by name) and **My score card** on
+  the Me tab. Setting `db.scoreCards === false` (Club players → **Make private**, action
+  `clubScoreCards`) limits cards to organizers and shared links. Shared links carry a per-player
+  key (`playerCardLink` → `player.cardKey`, never in the public data), checked with
+  `GET ?card=<id>&k=<key>`, so they keep working when cards are private.

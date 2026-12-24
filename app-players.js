@@ -152,7 +152,7 @@ function viewPlayerList() {
     }
     h += '</div>';
   }
-  h += plReviewHtml() + plJoinBox();
+  h += plReviewHtml() + plJoinBox() + psSettingBox();
   var copied = plCopiedCount();
   if (copied) h += '<div class="plclean"><b>' + copied + ' player' + (copied === 1 ? ' has' : 's have') + ' contact details copied from waivers.</b> ' +
     'An earlier version copied them automatically, and a waiver can carry someone else\u2019s details. Clear them, then fill in what\u2019s right from each player\u2019s page, where their waivers are listed.' +

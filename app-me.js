@@ -206,6 +206,7 @@ function tabMe(t) {
   if (!p) return h + '<div class="empty">Pick your name to see when and where you play, how you\u2019re doing and what you need to qualify.</div><div class="pad"></div>';
 
   var list = meGames(t, p), st = meStats(list);
+  var mePid = DC.org && !DC.inter ? psPidByName(p.name) : "";
   var left = list.filter(function (g) { return !g.done; });
   var nxt = left.filter(function (g) { return g.live; })[0] || left[0];
 
@@ -213,6 +214,8 @@ function tabMe(t) {
   h += '<div class="mehero"><div class="mel">' + p.entries.map(function (en) { return esc(typeName(en.ev.eventTypeId)); }).join(' \u00b7 ') + '</div>' +
     '<div class="men">' + esc(p.name) + '</div>' +
     '<div class="mer"><b>' + st.w + '\u2013' + st.l + '</b><span>' + (st.n ? Math.round(st.w / st.n * 100) + '% wins \u00b7 ' + (st.pf - st.pa > 0 ? '+' : '') + (st.pf - st.pa) + ' points' : 'No results yet') + '</span></div></div>';
+
+  if (mePid && psCanView(mePid)) h += '<button class="fbtn ghost wide mecard" data-pcact="open" data-from="me" data-id="' + esc(mePid) + '">\ud83d\udcca My score card \u2014 all my tournaments here</button>';
 
   // next up
   if (nxt) {

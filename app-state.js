@@ -1007,7 +1007,12 @@ function startApp() {
   (function () {
     if (/[?&]join(=|&|$)/.test(location.search) && DC.org) { S.screen = "join"; S.join = jnBlank(); return; }
     var pc = /[?&]player=([^&]+)/.exec(location.search);
-    if (pc && DC.org) { S.screen = "pcard"; S.pcard = decodeURIComponent(pc[1]); S.pcardFrom = "public"; return; }
+    if (pc && DC.org) {
+      S.screen = "pcard"; S.pcard = decodeURIComponent(pc[1]); S.pcardFrom = "public";
+      var pk = /[?&]k=([^&]+)/.exec(location.search);
+      if (pk) psCheckKey(S.pcard, decodeURIComponent(pk[1]));
+      return;
+    }
     var m = /[?&]waiver=([^&]+)/.exec(location.search);
     if (!m) return;
     S.tourId = decodeURIComponent(m[1]); S.screen = "waiver"; S.wvFrom = { screen: "event", tab: "teams" }; S.wv = wvBlank();

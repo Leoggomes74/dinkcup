@@ -127,13 +127,60 @@ function psBar(label, w, n) {
     '<span class="psbt"><i style="width:' + (pct > 0 ? Math.max(3, pct) : 0) + '%"></i></span><b>' + (n ? pct + '%' : '\u2014') + '</b><em>' + w + '\u2013' + (n - w) + '</em></div>';
 }
 
+// Who may open score cards: organizers always; players when the club allows it
+// (the default), or with a card link an organizer shared (checked by the server).
+function psOrganizer() { return !!(S.unlocked && !S.scorer); }
+function psCardsOn() { return !(S.db && S.db.scoreCards === false); }
+function psCanView(pid) { return psOrganizer() || psCardsOn() || (!!pid && S.pcardOk === pid); }
+// Players who have played in the club (on a team in any tournament).
+function psPlayed() {
+  var ids = {};
+  ((S.db && S.db.tournaments) || []).forEach(function (t) { (t.events || []).forEach(function (e) { (e.teams || []).forEach(function (x) { (x.pids || []).forEach(function (id) { if (id) ids[id] = 1; }); }); }); });
+  return ((S.db && S.db.players) || []).filter(function (p) { return ids[p.id]; }).sort(function (a, b) { return a.name.localeCompare(b.name); });
+}
+function psPidByName(name) {
+  var k = psNorm(name), p = ((S.db && S.db.players) || []).filter(function (x) { return psNorm(x.name) === k; })[0];
+  return p ? p.id : "";
+}
+
+// "Player stats": players find their own card by name.
+function viewPlayerFind() {
+  var h = masthead("Player stats", esc(DC.name || "Club") + " \u00b7 score cards", true);
+  if (!psCardsOn() && !psOrganizer()) return h + '<div class="empty">Score cards are private in this club. Ask an organizer for your card link.</div><div class="pad"></div>';
+  var all = psPlayed(), q = psNorm(S.psq || "");
+  var list = all.filter(function (p) { return !q || psNorm(p.name).indexOf(q) >= 0; });
+  h += '<div class="fnote top">Find your name to see your score card: win rate, titles, partners, opponents and every tournament you\u2019ve played here.</div>';
+  h += '<div class="fsec orgsearch"><label for="psq">Your name</label><input type="search" id="psq" data-psq="1" autocomplete="off" placeholder="Type your name" value="' + esc(S.psq || "") + '"></div>';
+  h += '<div class="lbl">' + all.length + ' player' + (all.length === 1 ? '' : 's') + '</div><div id="psfind">' + psFindList(list, q) + '</div>';
+  return h + '<div class="pad"></div>';
+}
+function psFindList(list, q) {
+  if (!list.length) return '<div class="empty small">' + (q ? 'No player matches \u201c' + esc(String(S.psq).trim()) + '\u201d.' : 'No games played yet.') + '</div>';
+  return list.map(function (p) { return '<button class="plrow" data-pcact="open" data-from="find" data-id="' + esc(p.id) + '"><span class="plname">' + esc(p.name) + '</span><span class="plmeta">Score card \u203a</span></button>'; }).join('');
+}
+document.addEventListener("input", function (e) {
+  var t = e.target; if (!t || !t.hasAttribute || !t.hasAttribute("data-psq")) return;
+  S.psq = t.value;
+  var box = document.getElementById("psfind"), q = psNorm(t.value);
+  if (box) box.innerHTML = psFindList(psPlayed().filter(function (p) { return !q || psNorm(p.name).indexOf(q) >= 0; }), q);
+});
+
 // The score card.
 function viewScoreCard() {
-  var pid = S.pcard, s = pid && S.db ? psStats(pid) : null;
-  var share = S.pcardFrom !== "public";
-  var h = masthead(s ? esc(s.p.name) : "Score card", esc(DC.name || "Club") + " \u00b7 score card", share);
+  var pid = S.pcard, from = S.pcardFrom || "public";
+  if (S.db && pid && !psCanView(pid)) {
+    var hh = masthead("Score card", esc(DC.name || "Club") + " \u00b7 score card", false);
+    return hh + '<div class="empty">' + (S.pcardChecking ? 'Checking the link\u2026' : 'Score cards are private in this club. Ask an organizer for your card link.') + '</div>' +
+      '<button class="fbtn ghost wide" data-pcact="home">See ' + esc(DC.name || 'the club') + '\u2019s tournaments</button><div class="pad"></div>';
+  }
+  var s = pid && S.db ? psStats(pid) : null;
+  var share = psOrganizer();
+  var h = masthead(s ? esc(s.p.name) : "Score card", esc(DC.name || "Club") + " \u00b7 score card", false);
   if (!s) return h + '<div class="empty">' + (S.db && (S.db.tournaments || []).length ? 'This player isn\u2019t on the club\u2019s list.' : 'Loading\u2026') + '</div><div class="pad"></div>';
-  if (share) h += '<div class="facts noprint" style="display:grid;grid-template-columns:1fr 1fr"><button class="fbtn ghost" data-pcact="back">\u2039 Player</button><button class="fbtn" data-pcact="share">Share with player</button></div>';
+  var backLabel = from === "players" ? '\u2039 Player' : from === "find" ? '\u2039 Player stats' : from === "me" ? '\u2039 My games' : '';
+  if (backLabel || share) h += '<div class="facts noprint" style="display:grid;grid-template-columns:' + (backLabel && share ? '1fr 1fr' : '1fr') + '">' +
+    (backLabel ? '<button class="fbtn ghost" data-pcact="back">' + backLabel + '</button>' : '') +
+    (share ? '<button class="fbtn" data-pcact="share">Share with player</button>' : '') + '</div>';
   if (!s.n && !s.entries.length) return h + '<div class="empty">No finished games yet. The score card fills in as ' + esc(s.p.name) + ' plays in this club\u2019s tournaments.</div><div class="pad"></div>';
   var pct = psPct(s.w, s.n), diff = s.pf - s.pa;
   // hero
@@ -186,23 +233,59 @@ function viewScoreCard() {
       '<div class="pshr2"><b>' + e.w + '\u2013' + e.l + '</b>' + fin + '</div></div>';
   }).join('') + '</div>';
   h += '<div class="fnote top">From finished games in ' + esc(DC.name || 'this club') + '\u2019s tournaments. A match counts once, whatever its number of games.</div>';
-  if (!share) h += '<button class="fbtn ghost wide noprint" data-pcact="home">See ' + esc(DC.name || 'the club') + '\u2019s tournaments</button>';
+  if (from === "public") h += '<button class="fbtn ghost wide noprint" data-pcact="home">See ' + esc(DC.name || 'the club') + '\u2019s tournaments</button>';
   return h + '<div class="pad"></div>';
 }
-function psLink(pid) { return location.origin + "/" + encodeURIComponent(DC.org || "") + "?player=" + encodeURIComponent(pid); }
-function psOpen(pid, from) { S.pcard = pid; S.pcardFrom = from || "players"; S.screen = "pcard"; window.scrollTo(0, 0); render(); }
+function psLink(pid, key) { return location.origin + "/" + encodeURIComponent(DC.org || "") + "?player=" + encodeURIComponent(pid) + (key ? "&k=" + encodeURIComponent(key) : ""); }
+function psOpen(pid, from) {
+  if (from === "me") S.pcardRet = { tourId: S.tourId, evId: S.evId, tab: S.tab };
+  S.pcard = pid; S.pcardFrom = from || "players"; S.screen = "pcard"; window.scrollTo(0, 0); render();
+}
+// A shared link with a card key: ask the server whether the key is right.
+function psCheckKey(pid, key) {
+  S.pcardChecking = true;
+  return fetch(dcApi("card=" + encodeURIComponent(pid) + "&k=" + encodeURIComponent(key)), { cache: "no-store" })
+    .then(function (r) { return r.ok ? r.json() : null; })
+    .then(function (j) { S.pcardChecking = false; if (j && j.ok) S.pcardOk = pid; render(); })
+    .catch(function () { S.pcardChecking = false; render(); });
+}
+// Organizers: whether players can look up score cards.
+function psSettingBox() {
+  var on = psCardsOn();
+  return '<div class="pljoinbox"><b>Score cards: ' + (on ? 'players can look them up' : 'private') + '</b><span>' +
+    (on ? 'Anyone can open a player\u2019s score card from <b>Player stats</b> on the club\u2019s home and from the Me tab. Cards show results only, never contact details.'
+        : 'Only organizers can open score cards, and players you send a card link to (Share with player on their card).') + '</span>' +
+    '<div class="pldacts"><button class="tbtn' + (on ? '' : ' go') + '" data-pcact="toggle">' + (on ? 'Make private' : 'Let players look them up') + '</button></div></div>';
+}
 
 document.addEventListener("click", function (e) {
   var b = e.target.closest && e.target.closest("[data-pcact]"); if (!b) return;
   var a = b.getAttribute("data-pcact");
-  if (a === "open") return psOpen(b.getAttribute("data-id") || PL.edit, "players");
-  if (a === "back") { S.screen = "players"; window.scrollTo(0, 0); return render(); }
+  if (a === "open") return psOpen(b.getAttribute("data-id") || PL.edit, b.getAttribute("data-from") || "players");
+  if (a === "find") { S.psq = ""; S.screen = "pfind"; S.tourId = null; window.scrollTo(0, 0); return render(); }
+  if (a === "back") {
+    var fr = S.pcardFrom;
+    if (fr === "find") S.screen = "pfind";
+    else if (fr === "me" && S.pcardRet) { S.tourId = S.pcardRet.tourId; S.evId = S.pcardRet.evId; S.tab = S.pcardRet.tab || "me"; S.screen = "event"; }
+    else S.screen = "players";
+    window.scrollTo(0, 0); return render();
+  }
+  if (a === "toggle") {
+    var turnOn = !psCardsOn();
+    return needPin(function () { post({ action: "clubScoreCards", on: turnOn }, turnOn ? "Players can look up score cards" : "Score cards are private"); });
+  }
   if (a === "home") { S.pcard = null; S.screen = "home"; history.replaceState(null, "", location.pathname); window.scrollTo(0, 0); return render(); }
   if (a === "share") {
     var p = psPlayer(S.pcard); if (!p) return;
-    var url = psLink(p.id);
-    if (navigator.share) { navigator.share({ title: p.name + " \u2014 score card", url: url }).catch(function () {}); return; }
-    if (navigator.clipboard) navigator.clipboard.writeText(url).then(function () { toast("Score card link copied"); }, function () { toast(url, 4000); });
-    else toast(url, 4000);
+    // The link carries the player's card key, so it keeps working if cards are made private.
+    return needPin(function () {
+      post({ action: "playerCardLink", id: p.id }).then(function (r) {
+        if (!r || !r.key) return;
+        var url = psLink(p.id, r.key);
+        if (navigator.share) { navigator.share({ title: p.name + " \u2014 score card", url: url }).catch(function () {}); return; }
+        if (navigator.clipboard) navigator.clipboard.writeText(url).then(function () { toast("Score card link copied"); }, function () { toast(url, 4000); });
+        else toast(url, 4000);
+      });
+    });
   }
 });
