@@ -445,8 +445,55 @@ async function readOrgs() {
   return reg;
 }
 const writeOrgs = reg => writeRecord(reg, ORGS_KEY, ORGS_STAMP, "dc:orgs:backup:");
-const orgPublic = o => ({ slug: o.slug, name: o.name, city: o.city || "", state: o.state || "" });
-const orgForAdmin = o => ({ ...orgPublic(o), listed: o.listed !== false, disabled: !!o.disabled, hasPasscode: !!o.pass, created: o.created || "" });
+// An inter-club ("inter") club runs tournaments between its member clubs. The page
+// gets the member clubs' names; their player lists come from ?roster=1 (names only).
+const orgPublic = (o, reg) => ({ slug: o.slug, name: o.name, city: o.city || "", state: o.state || "",
+  ...(o.inter ? { inter: true, members: (o.members || []).map(s => { const m = reg && reg.orgs.find(x => x.slug === s); return { slug: s, name: m ? m.name : s }; }) } : {}) });
+const orgForAdmin = o => ({ ...orgPublic(o), inter: !!o.inter, members: o.inter ? (o.members || []).slice() : [],
+  listed: o.listed !== false, disabled: !!o.disabled, hasPasscode: !!o.pass, created: o.created || "" });
+// Member clubs' player names (names only: contact details never leave a club).
+async function memberRosters(space) {
+  const mem = (space && space.rec && space.rec.inter && space.rec.members) || [];
+  if (!mem.length) return [];
+  const raws = (await kv(["MGET", ...mem.map(s => "org:" + s + ":db")])) || [];
+  return mem.map((s, i) => {
+    let d = null; try { d = raws[i] ? JSON.parse(raws[i]) : null; } catch { d = null; }
+    const m = space.reg && space.reg.orgs.find(o => o.slug === s);
+    const names = [...new Set(((d && d.players) || []).map(p => String((p && p.name) || "").trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    return { slug: s, name: m ? m.name : s, players: names };
+  });
+}
+// Inter-club registration: the team's club must be a member club, and no player may be
+// on another member club's list (both players play for the same club). Guests (on no
+// list) are fine. Names are saved with their club's spelling.
+async function interCheck(space, clubIn, names) {
+  if (!space || !space.rec || !space.rec.inter) return { club: "", names };
+  const club = String(clubIn || "").trim().toLowerCase();
+  if (!(space.rec.members || []).includes(club)) return { error: "choose the club you play for" };
+  const ros = await memberRosters(space), mine = ros.find(r => r.slug === club) || { players: [] };
+  const out = [];
+  for (const n of names) {
+    const k = normName(n), own = mine.players.find(x => normName(x) === k);
+    if (own) { out.push(own); continue; }
+    const other = ros.find(r => r.slug !== club && r.players.some(x => normName(x) === k));
+    if (other) return { error: n + " plays for " + other.name + " \u2014 both players must be from the same club" };
+    out.push(n);
+  }
+  return { club, names: out };
+}
+// Pool for a new team. In an inter-club tournament, keep teams of the same club apart:
+// among the pools that keep sizes even, take the one with fewest teams of that club.
+function pickPool(ev, club) {
+  const pc = Math.max(1, ev.poolCount || 1), counts = new Array(pc).fill(0), same = new Array(pc).fill(0);
+  (ev.teams || []).forEach(t => { const p = Math.min(pc - 1, Math.max(0, t.pool || 0)); counts[p]++; if (club && t.club === club) same[p]++; });
+  const min = Math.min(...counts);
+  let best = -1;
+  for (let i = 0; i < pc; i++) {
+    if (club ? counts[i] > min + 1 : counts[i] !== min) continue;
+    if (best < 0 || same[i] < same[best] || (same[i] === same[best] && counts[i] < counts[best])) best = i;
+  }
+  return Math.max(0, best);
+}
 
 // ---- passcodes ----------------------------------------------------------------
 // Organization passcodes are stored only as a salted scrypt hash. A small
@@ -497,7 +544,8 @@ function sanitizeEvent(body, existing, requireTeamName) {
       name: requireTeamName === false ? (players.join(" / ") || `Entry ${i + 1}`) : (clean(t && t.name, 40) || `Team ${i + 1}`),
       players,
       pool: Math.max(0, Math.min(7, parseInt(t && t.pool, 10) || 0)),
-      registered: t && t.registered ? Number(t.registered) || 0 : 0
+      registered: t && t.registered ? Number(t.registered) || 0 : 0,
+      ...(t && SLUG_RE.test(String(t.club || "")) ? { club: String(t.club) } : {})
     };
   }) : [];
   return {
@@ -530,6 +578,12 @@ function sanitizeEvent(body, existing, requireTeamName) {
   };
 }
 
+function cleanClubScore(x) {
+  if (!x || typeof x !== "object") return null;
+  const n = (v, d, max) => { const f = Number(v); return Number.isFinite(f) ? Math.max(0, Math.min(max, Math.round(f * 2) / 2)) : d; };
+  const p = Array.isArray(x.p) ? x.p : [];
+  return { p: [n(p[0], 10, 100), n(p[1], 7, 100), n(p[2], 5, 100), n(p[3], 3, 100)], win: n(x.win, 1, 10) };
+}
 function sanitizeTournament(body, existing, organizerCode) {
   const prev = existing ? (existing.events || []) : [];
   const requireTeamName = body.requireTeamName !== false;
@@ -555,6 +609,8 @@ function sanitizeTournament(body, existing, organizerCode) {
     events: events.length ? events : prev,
     requireTeamName,
     waiverOn: body.waiverOn !== false,
+    // Inter-club scoring: points for 1st-4th in each division, plus points per match won.
+    clubScore: cleanClubScore(body.clubScore != null ? body.clubScore : existing && existing.clubScore),
     waiverText: String(body.waiverText == null ? (existing ? existing.waiverText || "" : "") : body.waiverText).slice(0, 12000).trim(),
     // Set when the club's waiver was locked in at the first signature; kept while the text is unchanged.
     waiverFromClub: !!(existing && existing.waiverFromClub && existing.waiverText &&
@@ -661,7 +717,8 @@ async function resolveSpace(req, res, body) {
     if (!g.ok && pin && req.method !== "GET") { res.status(401).json({ error: "bad passcode" }); return null; }
     if (!g.ok) { res.status(403).json({ error: "This club is not available right now.", disabled: true }); return null; }
   }
-  return orgSpace(rec);
+  const sp = orgSpace(rec); sp.reg = reg;
+  return sp;
 }
 
 export default async function (req, res) {
@@ -671,7 +728,7 @@ export default async function (req, res) {
       // The public list of organizations, for the landing page.
       if (queryFlag(req, "orgs")) {
         const reg = await readOrgs();
-        return res.status(200).json({ orgs: reg.orgs.filter(o => o.listed !== false && !o.disabled).map(orgPublic).sort((a, b) => a.name.localeCompare(b.name)) });
+        return res.status(200).json({ orgs: reg.orgs.filter(o => o.listed !== false && !o.disabled).map(o => orgPublic(o, reg)).sort((a, b) => a.name.localeCompare(b.name)) });
       }
       const space = await resolveSpace(req, res, null);
       if (!space) return;
@@ -680,7 +737,12 @@ export default async function (req, res) {
         if (moved) return res.status(200).json({ moved: String(moved) });
       }
       const { db, t } = await readDb(space);
-      const org = space.org ? orgPublic(space.rec) : undefined;
+      // Inter-club: member clubs' player names, asked for once when the page opens.
+      if (queryFlag(req, "roster")) {
+        if (!space.org || !space.rec.inter) return res.status(404).json({ error: "not an inter-club" });
+        return res.status(200).json({ clubs: await memberRosters(space) });
+      }
+      const org = space.org ? orgPublic(space.rec, space.reg) : undefined;
       // Previews only ever get the public view, and touch no counters.
       if (READ_ONLY) return res.status(200).json({ t, db: pub(db, false), org, readOnly: true });
       // A wrong x-pin just gets the public view, but it counts as a wrong guess.
@@ -768,6 +830,13 @@ async function handleOrgAdmin(req, res, body, attempt) {
   const rec = reg.orgs.find(o => o.slug === slugIn);
   const passIn = body.passcode == null ? "" : String(body.passcode).trim();
   const badPass = p => !PASS_RE.test(p) ? "The passcode must be 4 to 12 digits." : sameSecret(p, ADMIN_PIN) ? "Use a passcode different from the DinkCup administrator passcode." : "";
+  // Member clubs of an inter-club: existing, ordinary clubs, not itself, at least two.
+  const memberList = (list, self) => {
+    const out = [];
+    (Array.isArray(list) ? list : []).forEach(x => { const s = clean(x, 60).toLowerCase(); const m = reg.orgs.find(o => o.slug === s); if (m && !m.inter && s !== self && !out.includes(s)) out.push(s); });
+    return out.slice(0, 20);
+  };
+  const memberOf = s => reg.orgs.filter(o => o.inter && (o.members || []).includes(s)).map(o => o.name);
 
   if (a === "orgCreate") {
     if (!SLUG_RE.test(slugIn)) return res.status(400).json({ error: "The link name must be 1 to 40 lowercase letters, numbers or dashes." });
@@ -779,8 +848,10 @@ async function handleOrgAdmin(req, res, body, attempt) {
     // Never hand a new organization someone else's leftover data.
     const left = (await kv(["MGET", "org:" + slugIn + ":db", "org:" + slugIn + ":updated"])) || [];
     if (left[0] != null || left[1] != null) return res.status(409).json({ error: "Data already exists under that link name. Choose another." });
+    const inter = !!body.inter, members = inter ? memberList(body.members, slugIn) : [];
+    if (inter && members.length < 2) return res.status(400).json({ error: "Pick at least two member clubs." });
     reg.orgs.push({ slug: slugIn, name, city: clean(body.city, 60), state: clean(body.state, 40), listed: body.listed !== false,
-      pass: hashPass(passIn), created: new Date().toISOString() });
+      pass: hashPass(passIn), created: new Date().toISOString(), ...(inter ? { inter: true, members } : {}) });
     await writeOrgs(reg);
     return res.status(200).json({ ok: true, org: orgForAdmin(reg.orgs[reg.orgs.length - 1]), orgs: list() });
   }
@@ -791,6 +862,16 @@ async function handleOrgAdmin(req, res, body, attempt) {
     if (body.state != null) rec.state = clean(body.state, 40);
     if (body.listed != null) rec.listed = !!body.listed;
     if (body.disabled != null) { if (body.disabled) rec.disabled = new Date().toISOString(); else delete rec.disabled; }
+    if (body.inter != null || body.members != null) {
+      const inter = body.inter != null ? !!body.inter : !!rec.inter;
+      if (inter) {
+        const by = memberOf(rec.slug);
+        if (by.length) return res.status(409).json({ error: "This club is a member of " + by.join(", ") + ", so it can't be an inter-club itself." });
+        const members = memberList(body.members != null ? body.members : rec.members, rec.slug);
+        if (members.length < 2) return res.status(400).json({ error: "Pick at least two member clubs." });
+        rec.inter = true; rec.members = members;
+      } else { delete rec.inter; delete rec.members; }
+    }
     await writeOrgs(reg);
     return res.status(200).json({ ok: true, org: orgForAdmin(rec), orgs: list() });
   }
@@ -806,6 +887,7 @@ async function handleOrgAdmin(req, res, body, attempt) {
     } while (cursor !== "0" && keys.length < 100000);
     for (let i = 0; i < keys.length; i += 200) await kv(["DEL", ...keys.slice(i, i + 200)]);
     reg.orgs = reg.orgs.filter(o => o !== rec);
+    reg.orgs.forEach(o => { if (o.inter && Array.isArray(o.members)) o.members = o.members.filter(s => s !== rec.slug); });
     await writeOrgs(reg);
     return res.status(200).json({ ok: true, deleted: rec.slug, keys: keys.length, orgs: list() });
   }
@@ -1163,8 +1245,11 @@ async function handlePost(space, req, res, body, attempt) {
       const mixR = ev.format === "mixer", single = mixR || (type ? !!type.singles : false);
       // A name that matches a club player is saved with the club's spelling.
       const canon = n => { if (!n || !space.org) return n; const k = normName(n); const hit = (db.players || []).find(p => normName(p.name) === k); return hit ? hit.name : n; };
-      const p1 = canon(clean(body.p1, 40)), p2 = mixR ? "" : canon(clean(body.p2, 40));
+      let p1 = canon(clean(body.p1, 40)), p2 = mixR ? "" : canon(clean(body.p2, 40));
       if (!p1 || (!single && !p2)) return res.status(400).json({ error: single ? "player name is required" : "your name and your partner's name are required" });
+      const ic = await interCheck(space, body.club, single ? [p1] : [p1, p2]);
+      if (ic.error) return res.status(409).json({ error: ic.error });
+      p1 = ic.names[0]; if (!single) p2 = ic.names[1];
       const name = tour.requireTeamName === false || mixR ? (single ? p1 : (p1 + " / " + p2)) : clean(body.team, 40);
       if (tour.requireTeamName !== false && !mixR && !name) return res.status(400).json({ error: "name, player and partner are required" });
       ev.teams = Array.isArray(ev.teams) ? ev.teams : [];
@@ -1174,11 +1259,7 @@ async function handlePost(space, req, res, body, attempt) {
       if (name && ev.teams.some(t => lower(t.name) === lower(name))) return res.status(409).json({ error: "that name is already taken" });
       const already = ev.teams.some(t => (t.players || []).some(p => lower(p) === lower(p1) || (p2 && lower(p) === lower(p2))));
       if (already) return res.status(409).json({ error: "one of those players is already entered" });
-      const pc = Math.max(1, ev.poolCount || 1), counts = new Array(pc).fill(0);
-      ev.teams.forEach(t => { counts[Math.min(pc - 1, Math.max(0, t.pool || 0))]++; });
-      let pool = 0;
-      for (let i = 1; i < pc; i++) if (counts[i] < counts[pool]) pool = i;
-      ev.teams.push({ name, players: single ? [p1] : [p1, p2], pool, registered: Date.now() });
+      ev.teams.push({ name, players: single ? [p1] : [p1, p2], pool: pickPool(ev, ic.club), registered: Date.now(), ...(ic.club ? { club: ic.club } : {}) });
       const t = await writeDb(db);
       return res.status(200).json({ t, db: pub(db, isAdmin) });
     }
@@ -1202,11 +1283,7 @@ async function handlePost(space, req, res, body, attempt) {
         if (ev.teams.length >= cap) return res.status(409).json({ error: "no free spot yet" });
         const w = ev.waitlist.find(x => x.id === clean(body.id, 24));
         if (!w) return res.status(404).json({ error: "not on the waitlist" });
-        const pc = Math.max(1, ev.poolCount || 1), counts = new Array(pc).fill(0);
-        ev.teams.forEach(t => { counts[Math.min(pc - 1, Math.max(0, t.pool || 0))]++; });
-        let pool = 0;
-        for (let i = 1; i < pc; i++) if (counts[i] < counts[pool]) pool = i;
-        ev.teams.push({ name: w.name, players: w.players || [], pool, registered: Date.now() });
+        ev.teams.push({ name: w.name, players: w.players || [], pool: pickPool(ev, w.club || ""), registered: Date.now(), ...(w.club ? { club: w.club } : {}) });
         ev.waitlist = ev.waitlist.filter(x => x.id !== w.id);
       } else {
         if (tour.locked) return res.status(423).json({ error: "this tournament is locked" });
@@ -1214,8 +1291,11 @@ async function handlePost(space, req, res, body, attempt) {
         if (ev.regOpen === false) return res.status(409).json({ error: "registration is closed for this event" });
         if (ev.teams.length < cap) return res.status(409).json({ error: "there are still spots open — register normally" });
         const canonW = n => { if (!n || !space.org) return n; const k = normName(n); const hit = (db.players || []).find(p => normName(p.name) === k); return hit ? hit.name : n; };
-        const wp1 = canonW(clean(body.p1, 40)), wp2 = mixW ? "" : canonW(clean(body.p2, 40));
+        let wp1 = canonW(clean(body.p1, 40)), wp2 = mixW ? "" : canonW(clean(body.p2, 40));
         if (!wp1 || (!single && !wp2)) return res.status(400).json({ error: single ? "player name is required" : "your name and your partner's name are required" });
+        const icw = await interCheck(space, body.club, single ? [wp1] : [wp1, wp2]);
+        if (icw.error) return res.status(409).json({ error: icw.error });
+        wp1 = icw.names[0]; if (!single) wp2 = icw.names[1];
         const name = tour.requireTeamName === false || mixW ? (single ? wp1 : (wp1 + " / " + wp2)) : clean(body.team, 40);
         if (tour.requireTeamName !== false && !mixW && !name) return res.status(400).json({ error: "name, player and partner are required" });
         if (ev.waitlist.length >= 32) return res.status(409).json({ error: "the waitlist is full too" });
@@ -1225,7 +1305,7 @@ async function handlePost(space, req, res, body, attempt) {
         if (ev.teams.some(dup) || ev.waitlist.some(dup)) return res.status(409).json({ error: "one of those players is already entered" });
         ev.waitlist.push({
           id: "w" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
-          name, players: single ? [wp1] : [wp1, wp2], at: Date.now()
+          name, players: single ? [wp1] : [wp1, wp2], at: Date.now(), ...(icw.club ? { club: icw.club } : {})
         });
       }
       const t = await writeDb(db);
@@ -1277,6 +1357,11 @@ async function handlePost(space, req, res, body, attempt) {
         if (tour.requireTeamName !== false && !mixU && !name) return res.status(400).json({ error: "name and player(s) required" });
         const lower = s => String(s).toLowerCase();
         if (ev.teams.some((t, j) => j !== i && lower(t.name) === lower(name))) return res.status(409).json({ error: "that team name is already taken" });
+        if (space.rec && space.rec.inter) {
+          const icu = await interCheck(space, body.club != null ? body.club : ev.teams[i].club, single ? [p1] : [p1, p2]);
+          if (icu.error) return res.status(409).json({ error: icu.error });
+          ev.teams[i].club = icu.club;
+        }
         const before = Math.min(pc - 1, Math.max(0, ev.teams[i].pool || 0));
         const pool = Math.min(pc - 1, Math.max(0, parseInt(body.pool, 10) || 0));
         const oldP = (ev.teams[i].players || [])[0];
