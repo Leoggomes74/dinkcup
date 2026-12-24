@@ -409,3 +409,13 @@ Without either, comments still post — no email is sent.
   on the list is not changed: the details go to `review.pending`, and the organizer accepts them
   with **Use these details** on the player's page (then Save) or dismisses them.
 - Club players shows the link (Share / Copy). Inter-clubs don't take sign-ups.
+
+## Player score card
+
+- Club players → a player → **Score card** (`app-stats.js`). Built from public data only (teams,
+  results, names), so `/<club>?player=<id>` shows the same card to the player without sign-in.
+- Counts finished matches the player played (matched by player id, `team.pids`), in every format
+  including individual round robins. Win rate, games and points, close games (decided by 2 points
+  or less), group play (`pool`/`mix` stages) against playoffs (every other stage), placings 1st–4th
+  (same rules as inter-club scoring), streaks, last 10 results, partners and opponents, and one
+  history row per division entered. A best-of-3 match counts once; its games count in Games.

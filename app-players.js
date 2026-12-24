@@ -212,6 +212,7 @@ function viewPlayerEdit() {
   var h = masthead(isNew ? "New player" : esc(p.name), "Club players \u00b7 organizers only", true);
   h += '<button class="tbtn" style="margin:12px 16px 0" data-pact="list">\u2039 All players</button>';
   if (p && p.review) h += plReviewNote(p);
+  if (p) h += '<button class="fbtn wide pscta" data-pcact="open" data-id="' + esc(p.id) + '">\ud83d\udcca Score card \u2014 stats from every tournament</button>';
   h += '<div class="admform">' +
     plField("name", "Name", "text", ' maxlength="40" autocomplete="off"') +
     '<div class="fsec two"><div><label for="pfemail">Email</label><input type="email" id="pfemail" data-pf="email" value="' + esc(PL.draft.email || "") + '" maxlength="80" autocomplete="off"></div>' +
