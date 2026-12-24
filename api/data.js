@@ -724,6 +724,11 @@ function orgParam(req, body) {
   if (v == null && body && body.org != null) v = body.org;
   return v == null || v === "" ? null : String(Array.isArray(v) ? v[0] : v).toLowerCase().slice(0, 60);
 }
+function queryVal(req, name) {
+  let v = req.query && req.query[name];
+  if (v == null && req.url) { try { v = new URL(req.url, "http://x").searchParams.get(name); } catch { v = null; } }
+  return v == null ? "" : String(Array.isArray(v) ? v[0] : v).slice(0, 40);
+}
 function queryFlag(req, name) {
   let v = req.query && req.query[name];
   if (v == null && req.url) { try { v = new URL(req.url, "http://x").searchParams.get(name); } catch { v = null; } }
@@ -770,6 +775,14 @@ export default async function (req, res) {
       if (queryFlag(req, "roster")) {
         if (!space.org || !space.rec.inter) return res.status(404).json({ error: "not an inter-club" });
         return res.status(200).json({ clubs: await memberRosters(space) });
+      }
+      // Score cards: when a club keeps them private, a shared card link carries the
+      // player's card key; this says whether the key is right (nothing else).
+      if (queryFlag(req, "card")) {
+        const p = space.org && (db.players || []).find(x => x.id === queryVal(req, "card"));
+        const k = queryVal(req, "k");
+        const ok = !!(p && p.cardKey && k && k.length === p.cardKey.length && crypto.timingSafeEqual(Buffer.from(k), Buffer.from(p.cardKey)));
+        return res.status(200).json({ ok });
       }
       const org = space.org ? orgPublic(space.rec, space.reg) : undefined;
       // Previews only ever get the public view, and touch no counters.
@@ -1059,6 +1072,22 @@ async function handlePost(space, req, res, body, attempt) {
     // ---- club waiver template (organizers) ---------------------------------------------
     // The text every tournament of the club uses unless the tournament has its own.
     // "" means the app's standard waiver.
+    // Score cards: players can look up any score card (default), or only organizers and
+    // people given a card link can.
+    if (a === "clubScoreCards") {
+      if (!space.org) return res.status(409).json({ error: "score cards belong to clubs" });
+      if (body.on === false) db.scoreCards = false; else delete db.scoreCards;
+      const t = await writeDb(db);
+      return res.status(200).json({ t, db: pub(db, isAdmin) });
+    }
+    // The key in a player's shared card link (made once, kept).
+    if (a === "playerCardLink") {
+      if (!space.org) return res.status(409).json({ error: "score cards belong to clubs" });
+      const p = (db.players || []).find(x => x.id === clean(body.id, 24));
+      if (!p) return res.status(404).json({ error: "no such player" });
+      if (!p.cardKey) { p.cardKey = crypto.randomBytes(9).toString("base64url"); await writeDb(db); }
+      return res.status(200).json({ key: p.cardKey });
+    }
     if (a === "clubWaiver") {
       if (!space.org) return res.status(409).json({ error: "waiver templates belong to clubs" });
       db.waiverTemplate = String(body.text == null ? "" : body.text).slice(0, 12000).trim();
