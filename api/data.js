@@ -581,6 +581,7 @@ function sanitizeEvent(body, existing, requireTeamName) {
     id: existing ? existing.id : rid("ev"),
     eventTypeId: slug(body.eventTypeId || "mixed-doubles"),
     date: clean(body.date, 10),
+    endDate: clean(body.endDate, 10),
     time: clean(body.time, 5),
     format: body.format === "elim" || mixer ? body.format : "pools",
     mixRounds: Math.max(1, Math.min(30, parseInt(body.mixRounds, 10) || 6)),
@@ -607,6 +608,23 @@ function sanitizeEvent(body, existing, requireTeamName) {
   };
 }
 
+// Dates: the tournament ends on or after its start day, and each division starts and
+// ends within the tournament's days (a division ends on or after it starts).
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+function datesErr(t, db) {
+  const day = d => DAY_RE.test(String(d || "")) ? String(d) : "";
+  const s = day(t.date), e = day(t.endDate) || s;
+  if (s && day(t.endDate) && day(t.endDate) < s) return "The tournament's end date can't be before its start date.";
+  for (const ev of t.events || []) {
+    const ty = ((db && db.eventTypes) || []).find(x => x.id === ev.eventTypeId), nm = ty ? ty.name : "A division";
+    const ds = day(ev.date), de = day(ev.endDate);
+    if (s && ds && ds < s) return nm + ": the division can't start before the tournament starts.";
+    if (e && ds && ds > e) return nm + ": the division can't start after the tournament ends.";
+    if (e && de && de > e) return nm + ": the division can't end after the tournament ends.";
+    if (ds && de && de < ds) return nm + ": the division's end date can't be before its start date.";
+  }
+  return "";
+}
 function cleanClubScore(x) {
   if (!x || typeof x !== "object") return null;
   const n = (v, d, max) => { const f = Number(v); return Number.isFinite(f) ? Math.max(0, Math.min(max, Math.round(f * 2) / 2)) : d; };
@@ -1521,6 +1539,7 @@ async function handlePost(space, req, res, body, attempt) {
       else ev.results[id] = { a: clampScore(body.a), b: clampScore(body.b), status: body.status === "live" ? "live" : "done" };
     } else if (a === "create") {
       const t = sanitizeTournament(body.tournament || {}, null, organizerCode);
+      const de1 = datesErr(t, db); if (de1) return res.status(400).json({ error: de1 });
       db.tournaments.push(t);
       if (!db.defaultId) db.defaultId = t.id;
       res.setHeader("X-New-Id", t.id);
@@ -1528,6 +1547,7 @@ async function handlePost(space, req, res, body, attempt) {
       const cur = find(body.tournamentId);
       if (!cur) return res.status(404).json({ error: "no such tournament" });
       const next = sanitizeTournament(body.tournament || {}, cur, organizerCode);
+      const de2 = datesErr(next, db); if (de2) return res.status(400).json({ error: de2 });
       Object.assign(cur, next);
     } else if (a === "duplicate") {
       const cur = find(body.tournamentId);
