@@ -424,3 +424,13 @@ Without either, comments still post — no email is sent.
   `clubScoreCards`) limits cards to organizers and shared links. Shared links carry a per-player
   key (`playerCardLink` → `player.cardKey`, never in the public data), checked with
   `GET ?card=<id>&k=<key>`, so they keep working when cards are private.
+
+## Tournament and division dates
+
+- A new tournament's end date starts equal to its start date and follows the start date until it
+  is set later; it can never be before the start (field `min`, page check, server check).
+- Each division has a start and an end date (`event.endDate`), defaulting to the tournament's
+  days and following them while they match. A division can't start before the tournament
+  starts or end after it ends, and can't end before it starts. Out-of-range picks are reset to
+  the nearest allowed day with a message; saving re-checks (page and server, `datesErr`).
+- Older tournaments without end dates are treated as one-day (end = start) when edited.

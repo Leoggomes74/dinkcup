@@ -32,7 +32,9 @@ function shortWhen(e) {
   if (!e || !e.date) return "TBD";
   var d = new Date(e.date + "T" + (e.time || "00:00"));
   if (isNaN(d)) return e.date;
-  return d.toLocaleDateString([], { month: "short", day: "numeric" }) + (e.time ? " · " + d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "");
+  var to = e.endDate && e.endDate > e.date ? new Date(e.endDate + "T00:00") : null;
+  return d.toLocaleDateString([], { month: "short", day: "numeric" }) + (to && !isNaN(to) ? " \u2013 " + to.toLocaleDateString([], { month: "short", day: "numeric" }) : "") +
+    (e.time ? " · " + d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "");
 }
 function players(list) { return (list || []).filter(Boolean).join(" & "); }
 
@@ -332,8 +334,11 @@ function viewForm() {
           '<button type="button" class="fbtn" style="margin-top:10px;width:100%" data-act="formaddtype">Add and select</button></div>';
       }
       h += '</div>';
-      h += '<div class="fsec two"><div><label>Date</label><input type="date" data-ef="' + i + ':date" value="' + esc(e.date) + '"></div>' +
-        '<div><label>Start time</label><input type="time" data-ef="' + i + ':time" value="' + esc(e.time) + '"></div></div>';
+      var tEnd = f.endDate || f.date || "";
+      h += '<div class="fsec two"><div><label>Start date</label><input type="date" data-ef="' + i + ':date" value="' + esc(e.date) + '" min="' + esc(f.date || "") + '"' + (tEnd ? ' max="' + esc(tEnd) + '"' : '') + '></div>' +
+        '<div><label>End date</label><input type="date" data-ef="' + i + ':endDate" value="' + esc(e.endDate || "") + '" min="' + esc(e.date || f.date || "") + '"' + (tEnd ? ' max="' + esc(tEnd) + '"' : '') + '></div></div>' +
+        '<div class="fsec two"><div><label>Start time</label><input type="time" data-ef="' + i + ':time" value="' + esc(e.time) + '"></div>' +
+        '<div class="fnote" style="align-self:end;margin:0;padding:0 0 10px">Within the tournament\u2019s days' + (f.date ? ': ' + esc(fdDay(f.date)) + (tEnd && tEnd !== f.date ? ' \u2013 ' + esc(fdDay(tEnd)) : '') : '') + '.</div></div>';
       if ((f.courtNames || []).length) {
         var ecs = e.courts || [];
         h += '<div class="fsec"><label>Courts for this division</label><div class="pools" style="flex-wrap:wrap">' +

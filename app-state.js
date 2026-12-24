@@ -268,7 +268,7 @@ function clearMatch() {
 function blankEvent(typeId) {
   return {
     id: null, eventTypeId: typeId || (types()[0] || {}).id || "mixed-doubles",
-    date: "", time: "08:00",
+    date: "", endDate: "", time: "08:00",
     teamCount: 0, poolCount: 2, knockout: true, format: "pools", advancePerBracket: 1, thirdPlace: true, poolRepeat: 1,
     mixRounds: 6, mixGames: 5, mixSit: 1,
     regOpen: true, maxTeams: 0,
@@ -287,8 +287,58 @@ function blankForm() {
     address: "", city: "", state: "", zip: "", phone: "", email: "",
     events: [blankEvent()], step: 1, error: ""
   };
-  f.events[0].date = f.date;
+  f.endDate = f.date;   // ends the same day unless changed
+  fdFill(f);
   return f;
+}
+// ---- tournament and division dates ------------------------------------------------
+// The end date follows the start date unless changed; divisions take the tournament's
+// days and must stay within them. Fields are fixed in place (no redraw while typing).
+function fdComplete(v) { return /^\d{4}-\d{2}-\d{2}$/.test(v || "") && v.slice(0, 4) >= "1900"; }
+function fdDay(d) { var x = new Date(d + "T00:00"); return isNaN(x) ? d : x.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" }); }
+function fdFill(f) {
+  (f.events || []).forEach(function (e) { if (!e.date) e.date = f.date; if (!e.endDate) e.endDate = f.endDate || e.date || f.date; });
+}
+function fdSet(sel, v, min, max) {
+  var el = document.querySelector(sel); if (!el) return;
+  if (v != null && el.value !== v) el.value = v;
+  if (min != null) el.setAttribute("min", min);
+  if (max != null) { if (max) el.setAttribute("max", max); else el.removeAttribute("max"); }
+}
+function fdTournament(key, v) {
+  var f = S.form, oldS = f.date, oldE = f.endDate || f.date;
+  if (key === "date") {
+    f.date = v;
+    if (!f.endDate || f.endDate < v || f.endDate === oldS) f.endDate = v;   // follows the start unless set later
+  } else {
+    if (f.date && v < f.date) { toast("The end date can't be before the start date (" + fdDay(f.date) + ")", 2600); v = f.date; }
+    f.endDate = v;
+  }
+  var S0 = f.date, E0 = f.endDate || f.date;
+  // Divisions that followed the tournament's days follow the change; others are kept inside them.
+  (f.events || []).forEach(function (e) {
+    if (!e.date || e.date === oldS || e.date < S0) e.date = S0;
+    if (e.date > E0) e.date = E0;
+    if (!e.endDate || e.endDate === oldE || e.endDate > E0) e.endDate = E0;
+    if (e.endDate < e.date) e.endDate = e.date;
+  });
+  fdSet('[data-field="date"]', f.date);
+  fdSet('[data-field="endDate"]', f.endDate, f.date);
+}
+function fdDivision(i, key, v) {
+  var f = S.form, e = f.events[i], S0 = f.date, E0 = f.endDate || f.date;
+  if (key === "date") {
+    if (S0 && v < S0) { toast("A division can't start before the tournament (" + fdDay(S0) + ")", 2600); v = S0; }
+    else if (E0 && v > E0) { toast("A division can't start after the tournament ends (" + fdDay(E0) + ")", 2600); v = E0; }
+    e.date = v;
+    if (!e.endDate || e.endDate < v) e.endDate = v;
+  } else {
+    if (E0 && v > E0) { toast("A division can't end after the tournament (" + fdDay(E0) + ")", 2600); v = E0; }
+    else if (e.date && v < e.date) { toast("The division can't end before it starts (" + fdDay(e.date) + ")", 2600); v = e.date; }
+    e.endDate = v;
+  }
+  fdSet('[data-ef="' + i + ':date"]', e.date, S0, E0);
+  fdSet('[data-ef="' + i + ':endDate"]', e.endDate, e.date || S0, E0);
 }
 // Grow/shrink the entry list without destroying pool assignments people already have.
 function syncTeamRows(e) {
@@ -340,11 +390,11 @@ function openEdit(id) {
       seqMode: TModel.seqOf(t).mode, seqDivOrder: TModel.seqOf(t).divOrder, seqByDay: TModel.seqOf(t).byDay, seqStages: TModel.seqOf(t).stages,
       seqWas: JSON.stringify(TModel.seqOf(t)),
       themeId: t.themeId && themeOf(t.themeId).id === t.themeId ? t.themeId : "default",
-      date: t.date || "", time: t.time || "", endDate: t.endDate || "", endTime: t.endTime || "",
+      date: t.date || "", time: t.time || "", endDate: t.endDate || t.date || "", endTime: t.endTime || "",
       address: t.address || "", city: t.city || "", state: t.state || "", zip: t.zip || "", phone: t.phone || "", email: t.email || "", scorePin: t.scorePin || "",
       events: evsOf(t).map(function (e) {
         return {
-          id: e.id, eventTypeId: e.eventTypeId, date: e.date || "", time: e.time || "",
+          id: e.id, eventTypeId: e.eventTypeId, date: e.date || t.date || "", endDate: e.endDate || t.endDate || e.date || t.date || "", time: e.time || "",
           teamCount: (e.teams || []).length, poolCount: e.poolCount || 1, knockout: e.knockout !== false, format: e.format === "elim" || e.format === "mixer" ? e.format : "pools",
           advancePerBracket: e.advancePerBracket || 1, poolRepeat: TModel.poolRepeat(e),
           mixRounds: e.mixRounds || 6, mixGames: e.mixGames || 5, mixSit: (e.mixRounds || 6) - (e.mixGames || 5),
@@ -376,7 +426,18 @@ function formValid(f) {
   if (sp && !/^\d{4,12}$/.test(sp)) return "Results passcode must be 4 to 12 digits.";
   if (!String(f.name).trim()) return "Give the tournament a name.";
   if (f.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(f.email).trim())) return "Contact email doesn't look right.";
+  if (f.endDate && f.date && f.endDate < f.date) return "The end date can't be before the start date.";
   if (f.endDate && f.date && (f.endDate + "T" + (f.endTime || "23:59")) < (f.date + "T" + (f.time || "00:00"))) return "The end date and time must be after the start.";
+  var dErr = "", tEnd = f.endDate || f.date;
+  f.events.forEach(function (e) {
+    if (dErr) return;
+    var nm = typeName(e.eventTypeId);
+    if (f.date && e.date && e.date < f.date) dErr = nm + ": the division can't start before the tournament starts (" + fdDay(f.date) + ").";
+    else if (tEnd && e.date && e.date > tEnd) dErr = nm + ": the division can't start after the tournament ends (" + fdDay(tEnd) + ").";
+    else if (tEnd && e.endDate && e.endDate > tEnd) dErr = nm + ": the division can't end after the tournament ends (" + fdDay(tEnd) + ").";
+    else if (e.date && e.endDate && e.endDate < e.date) dErr = nm + ": the division's end date can't be before its start date.";
+  });
+  if (dErr) return dErr;
   if (!f.events.length) return "Add at least one event type to this tournament.";
   var seen = {}, err = "";
   f.events.forEach(function (e) {
@@ -441,7 +502,7 @@ function submitForm() {
     events: f.events.map(function (e) {
       var single = evSingle(e);
       return {
-        id: e.id, eventTypeId: e.eventTypeId, date: e.date || f.date, time: e.time || f.time,
+        id: e.id, eventTypeId: e.eventTypeId, date: e.date || f.date, endDate: e.endDate || f.endDate || e.date || f.date, time: e.time || f.time,
         poolCount: e.format === "mixer" ? 1 : (parseInt(e.poolCount, 10) || 1), knockout: e.format === "mixer" ? false : !!e.knockout, format: e.format === "elim" || e.format === "mixer" ? e.format : "pools",
         mixRounds: parseInt(e.mixRounds, 10) || 6, mixGames: parseInt(e.mixGames, 10) || 5,
         advancePerBracket: parseInt(e.advancePerBracket, 10) || 1, thirdPlace: !!e.thirdPlace,
@@ -786,7 +847,7 @@ document.addEventListener("click", function (e) {
     var used = {}; S.form.events.forEach(function (x) { used[x.eventTypeId] = 1; });
     var free = types().filter(function (x) { return !used[x.id]; })[0];
     if (!free) { toast("Every event type is already added"); return; }
-    var ne = blankEvent(free.id); ne.date = S.form.date; ne.time = S.form.time;
+    var ne = blankEvent(free.id); ne.date = S.form.date; ne.endDate = S.form.endDate || S.form.date; ne.time = S.form.time;
     S.form.events.push(ne); S.form.error = ""; return render();
   }
   if (act === "delev") {
@@ -939,11 +1000,13 @@ document.addEventListener("input", function (e) {
     if (key === "regOpen") { evf.regOpen = el.checked; return render(); }
     if (key === "teamCount" || key === "poolCount") { evf[key] = el.value; syncTeamRows(evf); if (key === "poolCount") rebalance(evf); return render(); }
     if (/^mix/.test(key)) { evf[key] = el.value; return; }
+    if ((key === "date" || key === "endDate") && fdComplete(el.value)) return fdDivision(+b[0], key, el.value);
     evf[key] = el.value;
     if (key === "eventTypeId") return render();
     return;
   }
   if (el.getAttribute("data-field") === "schedQ") return;
+  if ((el.getAttribute("data-field") === "date" || el.getAttribute("data-field") === "endDate") && fdComplete(el.value)) return fdTournament(el.getAttribute("data-field"), el.value);
   if (el.getAttribute("data-field") === "scorePin") S.form.scorePinTouched = true;
   if (el.getAttribute("data-field") === "directorId") { S.form.directorId = el.value; var dsel = directorOf(el.value); if (dsel) S.form.director = dirName(dsel); return; }
   S.form[el.getAttribute("data-field")] = el.value;
