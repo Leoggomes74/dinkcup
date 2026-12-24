@@ -58,17 +58,18 @@ function viewHome() {
   var live = tours(), archived = (S.db.tournaments || []).filter(function (t) { return t.archived; })
     .sort(function (x, y) { var kx = (x.date || "") + (x.time || ""), ky = (y.date || "") + (y.time || ""); return ky < kx ? -1 : ky > kx ? 1 : (y.createdAt || 0) - (x.createdAt || 0); });
   var h = masthead(DC.org && DC.name ? esc(DC.name) : "Pickleball<br>Tournaments", dcHomeSub(), false);
-  h += '<button class="cta" data-act="new">+ Create tournament</button>';
-  // Shown only once an organizer has signed in (any organizer action asks for the passcode).
-  // Club management: a clear way in for organizers, without opening a tournament first.
-  if (DC.org) h += S.unlocked && !S.scorer
-    ? '<button class="cta ghost" data-pact="open">Club players</button><button class="cta ghost" data-act="wvclub">Club waiver</button>'
-    : '<button class="cta ghost" data-dc="signin">\ud83d\udd11 Organizer sign in</button>';
+  // A club's home shows organizer tools only once an organizer has signed in; players
+  // see their own buttons and the tournaments, with Organizer sign in below the list.
+  // (The original single-club site keeps its old layout.)
+  var orgView = !DC.org || (S.unlocked && !S.scorer);
+  if (orgView) h += '<button class="cta" data-act="new">+ Create tournament</button>';
+  if (DC.org && orgView) h += '<button class="cta ghost" data-pact="open">Club players</button><button class="cta ghost" data-act="wvclub">Club waiver</button>';
   if (DC.org && !DC.inter && (psCardsOn() || psOrganizer()) && psPlayed().length) h += '<button class="cta ghost" data-pcact="find">\ud83d\udcca Player stats</button>';
   h += '<button class="cta ghost" data-act="openhelp">❓ How to use this app</button>';
   if (!live.length) {
     h += S.sync === "loading" && DC.org ? '<div class="empty">Loading tournaments\u2026</div>'
-      : '<div class="empty">No tournaments yet. Create one, add its event types, and every schedule, pool and bracket builds itself.</div>';
+      : orgView ? '<div class="empty">No tournaments yet. Create one, add its event types, and every schedule, pool and bracket builds itself.</div>'
+      : '<div class="empty">No tournaments yet \u2014 check back soon.</div>';
   }
   h += '<div class="tlist">';
   live.forEach(function (t) {
@@ -115,8 +116,9 @@ function viewHome() {
     });
   }
   h += '</div>';
-  // Signed-in organizers can sign out here.
-  if (DC.org && S.unlocked && !S.scorer) h += '<button type="button" class="linkbtn cmtsignin" data-dc="signout">Organizer: sign out</button>';
+  // Organizers sign in below the tournaments, and sign out here when done.
+  if (DC.org && !orgView) h += '<button class="cta ghost orgsignin" data-dc="signin">\ud83d\udd11 Organizer sign in</button>';
+  if (DC.org && orgView) h += '<button type="button" class="linkbtn cmtsignin" data-dc="signout">Organizer: sign out</button>';
   if (DC.org) h += '<a class="dcfoot" href="/?clubs">All clubs on <b>DinkCup</b> \u203a</a>';
   // The ⋯ menu is drawn after the lists, not inside a card: archived cards are
   // faded, and a menu inside one was faded too and covered by the cards after it.
@@ -659,7 +661,7 @@ function viewHelp() {
   if (DC.org) h += sec("Your club", '<p>This is <b>' + esc(DC.name || "your club") + '</b> on DinkCup. Its own link is <b>' + esc(location.host + "/" + DC.org) + '</b> \u2014 bookmark it or share it with players. Other clubs and communities use DinkCup too; their tournaments, players and passcodes are completely separate.</p>' +
     '<p>To see every club, open <b>All clubs on DinkCup</b> at the bottom of the home screen (or go to <b>' + esc(location.host) + '</b>). Some clubs aren\u2019t listed there; you reach them only by their link.</p>' +
     '<p>Passcodes belong to one club. Your club\u2019s organizer passcode doesn\u2019t work anywhere else, and your phone keeps it only for this club.</p>');
-  if (DC.org) h += sec("Club players (organizers)", '<p>Every club keeps one list of its players. Tap <b>Organizer sign in</b> on the club\u2019s home screen and enter the organizer passcode: <b>Club players</b> and <b>Club waiver</b> appear. Players never see them. <b>Organizer: sign out</b> at the bottom of the home screen signs you out.</p>' +
+  if (DC.org) h += sec("Club players (organizers)", '<p>Every club keeps one list of its players. Tap <b>Organizer sign in</b> on the club\u2019s home screen and enter the organizer passcode: <b>+ Create tournament</b>, <b>Club players</b> and <b>Club waiver</b> appear. Players never see them. <b>Organizer: sign out</b> at the bottom of the home screen signs you out.</p>' +
     '<p>Players are added automatically when they register, join a waitlist or are put on a team. Names are matched ignoring capitals and accents, so \u201cJos\u00e9 Castillo\u201d and \u201cjose castillo\u201d are one player. When registering, players see matching names as they type; picking one keeps the spelling consistent.</p>' +
     '<p>For each player you can keep email, phone, an emergency contact and a skill rating (1.0 to 8.0). Only organizers see these. Nothing is copied in automatically: each player\u2019s page lists what they typed on their signed waivers, newest first, and <b>Use these</b> fills the form for you to check and save. Waivers are still signed once per tournament.</p>' +
     '<p><b>Possible duplicates</b> (for example \u201cSandra\u201d and \u201cSandra Hernandez\u201d) are listed at the top: <b>Keep</b> one name and everything moves to it, including teams, waitlists, waivers and past results, or tap <b>Not the same</b>. Renaming a player changes the name everywhere too. Players who are on a team can\u2019t be deleted; merge them instead.</p><p><b>Score card:</b> open a player and tap <b>Score card</b> for their stats over every tournament in the club: win rate and record, titles and placings, games and points, close games, group play against playoffs, the last 10 results, partners and opponents, and their tournament history. <b>Share with player</b> sends them a link to the same card; it shows results only, never contact details. Players can also find their own card: <b>Player stats</b> on the club\u2019s home page (search your name) and <b>My score card</b> on a tournament\u2019s Me tab. To keep cards private, tap <b>Make private</b> under Club players: then only organizers and people with a shared card link can open them.</p><p><b>Join link:</b> Club players shows a link to send your players. They add themselves with their name, phone and, optionally, emergency contact and skill rating, confirming their email with a 6-digit code. New players appear under <b>Players to review</b> (Keep, Fix or merge, Delete). If the name is already on the list, nothing changes until you open the player and tap <b>Use these details</b>.</p>');
