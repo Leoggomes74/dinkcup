@@ -471,15 +471,44 @@ async function interCheck(space, clubIn, names) {
   const club = String(clubIn || "").trim().toLowerCase();
   if (!(space.rec.members || []).includes(club)) return { error: "choose the club you play for" };
   const ros = await memberRosters(space), mine = ros.find(r => r.slug === club) || { players: [] };
-  const out = [];
+  const out = [], guests = [];
   for (const n of names) {
     const k = normName(n), own = mine.players.find(x => normName(x) === k);
     if (own) { out.push(own); continue; }
     const other = ros.find(r => r.slug !== club && r.players.some(x => normName(x) === k));
     if (other) return { error: n + " plays for " + other.name + " \u2014 both players must be from the same club" };
-    out.push(n);
+    out.push(n); guests.push(n);
   }
-  return { club, names: out };
+  return { club, names: out, guests };
+}
+// Guests who registered for an inter-club tournament are added to the player list of
+// the club they picked, marked "review" so that club's organizers can keep, fix or
+// delete them. Names only. Runs after the registration is saved; a failure here
+// never undoes the registration.
+async function addGuestsToClub(space, club, guests, tourName) {
+  if (!club || !guests || !guests.length || !space.reg) return 0;
+  const rec = space.reg.orgs.find(o => o.slug === club && !o.inter); if (!rec) return 0;
+  const msp = orgSpace(rec);
+  for (let attempt = 0; attempt < 4; attempt++) {
+    try {
+      const { db: mdb } = await readDb(msp);
+      mdb.players = Array.isArray(mdb.players) ? mdb.players : [];
+      let added = 0;
+      guests.forEach(n => {
+        const name = String(n || "").trim().slice(0, 40), k = normName(name);
+        if (!k || mdb.players.some(p => normName(p.name) === k)) return;
+        mdb.players.push({ id: rid("pl"), name, created: Date.now(),
+          review: { from: String(space.name || "").slice(0, 80), org: space.org, tour: String(tourName || "").slice(0, 80), at: Date.now() } });
+        added++;
+      });
+      if (!added) return 0;
+      await writeDb(mdb);
+      return added;
+    } catch (e) {
+      if (!(e instanceof SaveConflict)) { console.error("adding guests to " + club + " failed:", e && e.message); return 0; }
+    }
+  }
+  return 0;
 }
 // Pool for a new team. In an inter-club tournament, keep teams of the same club apart:
 // among the pools that keep sizes even, take the one with fewest teams of that club.
@@ -676,7 +705,7 @@ const TOO_MANY = { error: "Too many wrong passcodes. Wait 15 minutes and try aga
 // ---- limits on the forms anyone can use (no passcode) -------------------------
 // Per device (IP), per 10 minutes. Organizers (correct passcode) are not limited.
 // Generous enough for a few players sharing one Wi-Fi; they slow down mass fakes.
-const OPEN_LIMITS = { register: 8, waitlist: 8, note: 6, signWaiver: 30, waiverCode: 10 };
+const OPEN_LIMITS = { register: 8, waitlist: 8, note: 6, signWaiver: 30, waiverCode: 10, joinCode: 10, joinClub: 20 };
 const OPEN_WINDOW = 10 * 60;
 async function openLimited(space, req, action) {
   const max = OPEN_LIMITS[action];
@@ -940,7 +969,7 @@ async function handleOrgAdmin(req, res, body, attempt) {
 
 async function handlePost(space, req, res, body, attempt) {
   {
-    const OPEN = new Set(["note", "register", "waitlist", "signWaiver", "waiverCode"]);   // actions that need no passcode
+    const OPEN = new Set(["note", "register", "waitlist", "signWaiver", "waiverCode", "joinCode", "joinClub"]);   // actions that need no passcode
     const SCORE_ONLY = new Set(["score", "clearScore"]);      // actions a tournament's results passcode may do
     const pin = String(body.pin || "").slice(0, 16);
     const { db } = await readDb(space);
@@ -1038,7 +1067,7 @@ async function handlePost(space, req, res, body, attempt) {
     }
 
     // ---- club player master list (organizers) ----------------------------------------
-    if (a === "playerAdd" || a === "playerUpdate" || a === "playerMerge" || a === "playerDelete" || a === "playerNotDup" || a === "playerClearWaiverCopies") {
+    if (a === "playerAdd" || a === "playerUpdate" || a === "playerMerge" || a === "playerDelete" || a === "playerNotDup" || a === "playerClearWaiverCopies" || a === "playerReviewOk") {
       if (!space.org) return res.status(409).json({ error: "player lists belong to clubs" });
       linkPlayers(db);
       const P = db.players, byId = id => P.find(p => p.id === clean(id, 24));
@@ -1052,6 +1081,14 @@ async function handlePost(space, req, res, body, attempt) {
       };
       const nameTaken = (name, exceptId) => P.find(p => p.id !== exceptId && normName(p.name) === normName(name));
       let id = "";
+      // Players added from an inter-club registration: organizers keep them (one or all).
+      if (a === "playerReviewOk") {
+        const ids = new Set((Array.isArray(body.ids) ? body.ids : [body.id]).map(x => clean(x, 24)).filter(Boolean));
+        let n = 0; P.forEach(p => { if (p.review && (body.all === true || ids.has(p.id))) { delete p.review; n++; } });
+        if (!n) return res.status(409).json({ error: "nothing to review" });
+        const t = await writeDb(db);
+        return res.status(200).json({ t, db: pub(db, isAdmin), kept: n });
+      }
       if (a === "playerAdd") {
         const [f, err] = fields(); if (err) return res.status(400).json({ error: err });
         const other = nameTaken(f.name); if (other) return res.status(409).json({ error: "\u201c" + other.name + "\u201d is already in the list" });
@@ -1062,6 +1099,7 @@ async function handlePost(space, req, res, body, attempt) {
         const [f, err] = fields(); if (err) return res.status(400).json({ error: err });
         const other = nameTaken(f.name, p.id); if (other) return res.status(409).json({ error: "\u201c" + other.name + "\u201d already has that name \u2014 merge the two instead" });
         ["email", "phone", "ecName", "ecPhone", "rating"].forEach(k => { if (f[k]) p[k] = f[k]; else delete p[k]; });
+        delete p.review;   // an organizer saved it: reviewed
         if (f.name !== p.name) { retargetPlayer(db, new Set([p.id]), { id: p.id, name: f.name }); p.name = f.name; }
         id = p.id;
       } else if (a === "playerMerge") {
@@ -1150,6 +1188,60 @@ async function handlePost(space, req, res, body, attempt) {
       });
       if (!ok) { await kv(["DEL", key]); return res.status(409).json({ error: "we couldn't send the email \u2014 check the address, or ask the director to sign you in at the desk" }); }
       return res.status(200).json({ ok: true });
+    }
+    // ---- join the club: players add themselves to the club's player list -----------
+    // The club's link (?join) asks for name and contact details, confirmed by a 6-digit
+    // code emailed to the player. A new name is added marked "review"; a name already on
+    // the list only sends its details for the organizers to accept (review.pending).
+    if (a === "joinCode" || a === "joinClub") {
+      if (!space.org || space.rec.inter) return res.status(409).json({ error: "this club doesn't take player sign-ups" });
+      const name = clean(body.name, 40), email = emailKey(clean(body.email, 80));
+      if (!name || normName(name).split(" ").length < 2) return res.status(409).json({ field: "name", error: "type your first and last name" });
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(409).json({ field: "email", error: "a valid email is needed" });
+      const key = space.keyPrefix + "joincode:" + sha(email).slice(0, 32);
+      if (a === "joinCode") {
+        if (!mailReady()) return res.status(409).json({ error: "codes can't be emailed right now \u2014 ask the club's organizers to add you" });
+        const per = async (k, max, ttl) => { const n = Number(await kv(["INCR", k])); if (n === 1) await kv(["EXPIRE", k, ttl]); return n > max; };
+        if (await per(space.keyPrefix + "joinmail:" + sha(email).slice(0, 32), 4, 3600)) return res.status(429).json({ error: "Too many codes sent to this email. Wait an hour and try again." });
+        if (await per(space.keyPrefix + "joinhour:" + new Date().toISOString().slice(0, 13), 150, 7200)) return res.status(429).json({ error: "Too many codes right now. Wait a few minutes and try again." });
+        const code = String(crypto.randomInt(0, 1000000)).padStart(6, "0");
+        await kv(["SET", key, JSON.stringify({ h: wvCodeHash(key, code) }), "EX", WV_CODE_TTL]);
+        await kv(["DEL", key + ":t"]);
+        const ok = await sendMail({
+          to: email, fromName: space.name,
+          subject: code + " is your code to join " + space.name,
+          text: "Your code to join the " + space.name + " player list as " + name + ":\n\n" + code + "\n\nIt expires in 15 minutes. If you didn't ask for it, you can ignore this email.",
+          html: '<div style="font-family:system-ui,sans-serif;font-size:15px;color:#123524"><p style="margin:0 0 8px">Your code to join the <b>' + escH(space.name) + '</b> player list as <b>' + escH(name) + '</b>:</p>' +
+            '<p style="margin:0 0 12px;font-size:30px;font-weight:700;letter-spacing:6px">' + code + '</p>' +
+            '<p style="margin:0;color:#5b6b60">It expires in 15 minutes. If you didn\'t ask for it, you can ignore this email.</p></div>'
+        });
+        if (!ok) { await kv(["DEL", key]); return res.status(409).json({ error: "we couldn't send the email \u2014 check the address and try again" }); }
+        return res.status(200).json({ ok: true });
+      }
+      // joinClub
+      const det = { email, phone: clean(body.phone, 30), ecName: clean(body.ecName, 60), ecPhone: clean(body.ecPhone, 30), rating: clean(body.rating, 5) };
+      if (!det.phone) return res.status(409).json({ field: "phone", error: "a phone number is needed" });
+      if (det.rating && !RATING_RE.test(det.rating)) return res.status(409).json({ field: "rating", error: "rating must be a number from 1.0 to 8.0" });
+      if (body.consent !== true) return res.status(409).json({ error: "tick the box to agree" });
+      const code = String(body.code || "").replace(/\D/g, "");
+      if (!/^\d{6}$/.test(code)) return res.status(409).json({ field: "code", error: "enter the 6-digit code we emailed you" });
+      if (attempt === 0) {
+        const n = Number(await kv(["INCR", key + ":t"]));
+        if (n === 1) await kv(["EXPIRE", key + ":t", WV_CODE_TTL]);
+        if (n > WV_CODE_TRIES) return res.status(409).json({ field: "code", error: "too many tries \u2014 ask for a new code" });
+      }
+      let rec = null; try { rec = JSON.parse(await kv(["GET", key]) || "null"); } catch { rec = null; }
+      if (!rec) return res.status(409).json({ field: "code", error: "the code has expired \u2014 ask for a new one" });
+      const a1 = Buffer.from(String(rec.h)), b1 = Buffer.from(wvCodeHash(key, code));
+      if (a1.length !== b1.length || !crypto.timingSafeEqual(a1, b1)) return res.status(409).json({ field: "code", error: "that code is not right" });
+      db.players = Array.isArray(db.players) ? db.players : [];
+      const k = normName(name), cur = db.players.find(p => normName(p.name) === k);
+      const filled = {}; Object.keys(det).forEach(f => { if (det[f]) filled[f] = det[f]; });
+      if (cur) cur.review = { join: true, at: Date.now(), pending: filled };
+      else db.players.push({ id: rid("pl"), name, created: Date.now(), ...filled, review: { join: true, at: Date.now() } });
+      const t = await writeDb(db);
+      await kv(["DEL", key, key + ":t"]).catch(() => {});
+      return res.status(200).json({ ok: true, existing: !!cur, t });
     }
     // A director confirms a waiver whose contact details matched another player's.
     if (a === "waiverFlagOk") {
@@ -1261,11 +1353,13 @@ async function handlePost(space, req, res, body, attempt) {
       if (already) return res.status(409).json({ error: "one of those players is already entered" });
       ev.teams.push({ name, players: single ? [p1] : [p1, p2], pool: pickPool(ev, ic.club), registered: Date.now(), ...(ic.club ? { club: ic.club } : {}) });
       const t = await writeDb(db);
+      await addGuestsToClub(space, ic.club, ic.guests, tour.name);
       return res.status(200).json({ t, db: pub(db, isAdmin) });
     }
 
     // ---- waitlist ------------------------------------------------------------
     if (a === "waitlist" || a === "promoteWait" || a === "removeWait") {
+      let guestAdd = null;
       const tour = find(body.tournamentId);
       if (!tour) return res.status(404).json({ error: "no such tournament" });
       const ev = (tour.events || []).find(e => e.id === body.eventId);
@@ -1307,8 +1401,10 @@ async function handlePost(space, req, res, body, attempt) {
           id: "w" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
           name, players: single ? [wp1] : [wp1, wp2], at: Date.now(), ...(icw.club ? { club: icw.club } : {})
         });
+        guestAdd = { club: icw.club, guests: icw.guests };
       }
       const t = await writeDb(db);
+      if (guestAdd) await addGuestsToClub(space, guestAdd.club, guestAdd.guests, tour.name);
       return res.status(200).json({ t, db: pub(db, isAdmin) });
     }
 
