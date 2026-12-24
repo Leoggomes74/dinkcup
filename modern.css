@@ -372,3 +372,32 @@ a.fbtn{text-decoration:none;display:flex;align-items:center}
 .cmtsignin{display:block;margin:16px 16px 0;font-size:13px}
 .chip.off{background:#f6e6e2;color:var(--red);border-color:var(--red)}
 .fnote.bad{background:#f6e6e2;color:var(--ink)}
+
+/* Inter-club tournaments */
+.icc0{--icc:#2f6b45}.icc1{--icc:#1f5fa8}.icc2{--icc:#b4451c}.icc3{--icc:#7a3fa0}.icc4{--icc:#9a7412}.icc5{--icc:#0f7f86}
+.icchip{display:inline-block;margin-left:6px;padding:2px 8px;border-radius:999px;background:var(--icc);color:#fff;font-size:10.5px;font-weight:800;letter-spacing:.02em;vertical-align:2px;white-space:nowrap}
+.icdot{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--icc);margin-right:8px;vertical-align:0}
+.icsel{width:100%;font:inherit;font-size:15px;font-weight:600;padding:10px 11px;border:1.5px solid var(--n3);border-radius:var(--rs);background:var(--card);color:var(--ink);min-height:44px}
+.icboard{background:var(--card);border-radius:var(--r);box-shadow:var(--sh);margin:12px 16px;overflow:hidden}
+.ich{display:flex;justify-content:space-between;align-items:baseline;gap:10px;padding:12px 16px;background:var(--soft);font-size:13px}
+.ich span{font-size:12px;color:var(--n7);font-weight:600}
+.icrow{display:grid;grid-template-columns:26px minmax(0,1fr) auto;gap:10px;align-items:center;padding:12px 16px;border-top:1px solid var(--line)}
+.icrow:first-of-type{border-top:0}
+.icpos{font-weight:800;font-size:16px;color:var(--n7);font-variant-numeric:tabular-nums}
+.icname{font-weight:800;font-size:16px}
+.icsub{font-size:12px;color:var(--n7);margin-top:3px;line-height:1.4}
+.ictot{font-size:26px;font-weight:800;text-align:right;line-height:1;font-variant-numeric:tabular-nums}
+.ictot span{display:block;font-size:10px;font-weight:700;color:var(--n7);margin-top:3px;text-transform:uppercase;letter-spacing:.06em}
+.icstrip{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;margin:12px 16px 4px}
+.icstrip div{display:flex;justify-content:space-between;align-items:center;gap:8px;background:var(--card);border-radius:12px;box-shadow:var(--sh);padding:9px 12px;border-left:5px solid var(--icc)}
+.icstrip span{font-size:12.5px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.icstrip b{font-size:18px;font-variant-numeric:tabular-nums}
+.icscore{display:grid;grid-template-columns:repeat(5,1fr);gap:8px}
+.icscore label{font-size:11.5px!important;color:var(--n7)!important;margin-bottom:4px}
+.icscore input{width:100%;font:inherit;font-size:16px;font-weight:700;padding:9px 8px;border:1.5px solid var(--n3);border-radius:var(--rs);text-align:center;min-height:44px;background:var(--card);color:var(--ink)}
+.admmembers{display:grid;gap:6px}
+.admmem{display:flex!important;align-items:center;gap:10px;font-size:15px!important;font-weight:700!important;text-transform:none!important;letter-spacing:0!important;color:var(--ink)!important;padding:8px 10px;border:1.5px solid var(--n3);border-radius:var(--rs);background:var(--card);margin:0!important}
+.admmem input{width:20px;height:20px;accent-color:var(--green)}
+@media (min-width:700px){.icboard,.icstrip{margin-left:22px;margin-right:22px}}
+@media (min-width:1080px){.icboard,.icstrip{margin-left:28px;margin-right:28px}}
+@media print{.icstrip{display:none}}

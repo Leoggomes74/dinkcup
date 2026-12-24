@@ -117,7 +117,9 @@ function mixLink(e, key) {
 function typeInUse(id) {
   return (S.db.tournaments || []).some(function (t) { return evsOf(t).some(function (e) { return e.eventTypeId === id; }); });
 }
-function toast(msg, ms) { S.toast = msg; render(); setTimeout(function () { S.toast = ""; render(); }, ms || 2000); }
+// Only the newest message's timer clears it, so an earlier toast can't cut a new one short.
+var TOAST_N = 0;
+function toast(msg, ms) { var n = ++TOAST_N; S.toast = msg; render(); setTimeout(function () { if (n === TOAST_N) { S.toast = ""; render(); } }, ms || 2000); }
 
 // ---- api -------------------------------------------------------------------
 function load(quiet) {
@@ -308,6 +310,7 @@ function smallestPool(teams, pc) {
 }
 // Full snake redistribute — only on an explicit "redistribute" tap.
 function rebalance(e) {
+  if (typeof icOn === "function" && icOn()) return icRebalance(e);
   var pools = TModel.assignPools(e.teams.length, Math.max(1, Math.min(8, parseInt(e.poolCount, 10) || 1)));
   e.teams.forEach(function (t, i) { t.pool = pools[i]; });
 }
@@ -350,11 +353,12 @@ function openEdit(id) {
           poolFormat: e.poolFormat, koFormat: e.koFormat, finalFormat: e.finalFormat,
           courts: (e.courts || []).slice(),
           teams: (e.teams || []).map(function (x) {
-            return { name: x.name, players: [(x.players || [])[0] || "", (x.players || [])[1] || ""], pool: x.pool || 0, registered: x.registered || 0 };
+            return { name: x.name, players: [(x.players || [])[0] || "", (x.players || [])[1] || ""], pool: x.pool || 0, registered: x.registered || 0, club: x.club || "" };
           })
         };
       }),
-      step: 1, error: ""
+      step: 1, error: "",
+      clubScore: t.clubScore ? { p: (t.clubScore.p || [10, 7, 5, 3]).slice(), win: t.clubScore.win != null ? t.clubScore.win : 1 } : null
     };
     if (!S.form.events.length) { S.form.events = [blankEvent()]; syncTeamRows(S.form.events[0]); }
     S.formSnap = formSig(S.form);
@@ -385,6 +389,11 @@ function formValid(f) {
       if (!String(t.players[0]).trim()) bad++;
       if (!single && !String(t.players[1]).trim()) bad++;
     });
+    if (!bad && icOn()) {
+      var icErr = "";
+      filledRows(e).some(function (t) { icErr = icTeamErr(single ? [t.players[0]] : [t.players[0], t.players[1]], t.club); return !!icErr; });
+      if (icErr) { err = typeName(e.eventTypeId) + ": " + icErr + "."; return; }
+    }
     if (bad) { err = typeName(e.eventTypeId) + ": " + (single ? "every entry needs a player." : "every team needs both players.") + (f.requireTeamName && e.format !== "mixer" ? (single ? " and a name" : " and a team name") : ""); return; }
     if (e.format === "mixer") {
       var nm2 = {}, dupe = filledRows(e).some(function (t) { var k = String(t.players[0]).trim().toLowerCase(); if (nm2[k]) return true; nm2[k] = 1; });
@@ -428,6 +437,7 @@ function submitForm() {
     seqMode: f.seqMode === "block" ? "block" : "alternate", seqDivOrder: f.seqDivOrder === "time" ? "time" : "setup",
     seqByDay: f.seqByDay !== false, seqStages: f.seqStages !== false,
     themeId: f.themeId || "default",
+    clubScore: icOn() ? (f.clubScore || null) : undefined,
     events: f.events.map(function (e) {
       var single = evSingle(e);
       return {
@@ -440,7 +450,7 @@ function submitForm() {
         poolFormat: e.poolFormat, koFormat: e.koFormat, finalFormat: e.finalFormat,
         courts: (e.courts || []).filter(function (c) { return c < (parseInt(f.courtCount, 10) || 0); }),
         teams: filledRows(e).map(function (t) {
-          return { name: e.format === "mixer" ? t.players[0].trim() : t.name.trim(), pool: e.format === "mixer" ? 0 : t.pool, registered: t.registered || 0, players: single ? [t.players[0].trim()] : [t.players[0].trim(), t.players[1].trim()] };
+          return { name: e.format === "mixer" ? t.players[0].trim() : t.name.trim(), pool: e.format === "mixer" ? 0 : t.pool, registered: t.registered || 0, players: single ? [t.players[0].trim()] : [t.players[0].trim(), t.players[1].trim()], club: icOn() && t.club ? t.club : undefined };
         })
       };
     })
@@ -599,8 +609,9 @@ document.addEventListener("click", function (e) {
     var sw = evSingle(ew), needNameW = tw.requireTeamName !== false && ew.format !== "mixer";
     var wt = String(S.wl.team || "").trim(), w1 = String(S.wl.p1 || "").trim(), w2 = String(S.wl.p2 || "").trim();
     if ((needNameW && !wt) || !w1 || (!sw && !w2)) { toast(sw ? "Player name needed" : "Your name and partner needed"); return; }
+    var wErr = icTeamErr(sw ? [w1] : [w1, w2], S.wl.club); if (wErr) { toast(wErr, 3200); return; }
     S.wlBusy = true; render();
-    post({ action: "waitlist", tournamentId: tw.id, eventId: ew.id, team: wt, p1: w1, p2: w2 }).then(function (d) {
+    post({ action: "waitlist", tournamentId: tw.id, eventId: ew.id, team: wt, p1: w1, p2: w2, club: icOn() ? S.wl.club : undefined }).then(function (d) {
       S.wlBusy = false;
       if (d) { S.wl = { team: "", p1: "", p2: "" }; toast("You\u2019re on the waitlist", 2600); }
       else render();
@@ -820,7 +831,7 @@ document.addEventListener("click", function (e) {
       S.teamEdit = {
         index: +val, name: row.name || "",
         p1: (row.players || [])[0] || "", p2: (row.players || [])[1] || "",
-        pool: row.pool || 0, confirm: false
+        pool: row.pool || 0, confirm: false, club: row.club || ""
       };
       render();
     });
@@ -831,9 +842,10 @@ document.addEventListener("click", function (e) {
     var ts = tour(), es = ev(), d = S.teamEdit; if (!ts || !es || !d) return;
     var sg = evSingle(es), needN = ts.requireTeamName !== false && es.format !== "mixer";
     if ((needN && !String(d.name).trim()) || !String(d.p1).trim() || (!sg && !String(d.p2).trim())) { toast("Fill every field"); return; }
+    var tErr = icTeamErr(sg ? [d.p1] : [d.p1, d.p2], d.club); if (tErr) { toast(tErr, 3200); return; }
     S.teamEdit = null; render();
     post({ action: "updateTeam", tournamentId: ts.id, eventId: es.id, index: d.index,
-      name: String(d.name || "").trim(), p1: d.p1.trim(), p2: d.p2.trim(), pool: d.pool }, "Entry updated");
+      name: String(d.name || "").trim(), p1: d.p1.trim(), p2: d.p2.trim(), pool: d.pool, club: icOn() ? d.club : undefined }, "Entry updated");
     return;
   }
   if (act === "teamaskdel") { S.teamEdit.confirm = true; return render(); }
@@ -849,8 +861,9 @@ document.addEventListener("click", function (e) {
     var sng = evSingle(er), needName = tr.requireTeamName !== false && er.format !== "mixer";
     var team = String(S.reg.team || "").trim(), p1 = String(S.reg.p1 || "").trim(), p2 = String(S.reg.p2 || "").trim();
     if ((needName && !team) || !p1 || (!sng && !p2)) { toast(sng ? "Player name needed" + (needName ? " (and entry name)" : "") : "Your name and partner needed" + (needName ? " (and team name)" : "")); return; }
+    var rErr = icTeamErr(sng ? [p1] : [p1, p2], S.reg.club); if (rErr) { toast(rErr, 3200); return; }
     S.regBusy = true; render();
-    post({ action: "register", tournamentId: tr.id, eventId: er.id, team: team, p1: p1, p2: p2 }).then(function (d) {
+    post({ action: "register", tournamentId: tr.id, eventId: er.id, team: team, p1: p1, p2: p2, club: icOn() ? S.reg.club : undefined }).then(function (d) {
       S.regBusy = false;
       if (d) { S.reg = { team: "", p1: "", p2: "" }; if (waiverOn(tour())) { wvOpen(p1, sng ? "" : p2); toast("You\u2019re in \u2014 now sign the waiver", 2600); } else toast("You\u2019re in \u2014 see you on court", 2600); }
       else render();
@@ -916,6 +929,7 @@ document.addEventListener("input", function (e) {
     var q = el.getAttribute("data-team").split(":");
     var trow = S.form.events[+q[0]].teams[+q[1]];
     if (q[2] === "name") trow.name = el.value;
+    else if (q[2] === "club") trow.club = el.value;
     else trow.players[+q[3]] = el.value;
     return;
   }

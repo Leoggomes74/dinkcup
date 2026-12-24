@@ -90,6 +90,7 @@ function viewAdmList() {
       '<div class="tmeta">' + escDC(location.host + "/" + o.slug) + (where ? ' · ' + escDC(where) : '') + '</div></div></div>' +
       '<div class="chips"><span class="chip' + (o.listed ? ' ev' : '') + '">' + (o.listed ? 'Listed' : 'Hidden') + '</span>' +
       (o.disabled ? '<span class="chip off">Disabled</span>' : '') +
+      (o.inter ? '<span class="chip ev">Inter-club \u00b7 ' + (o.members || []).map(function (s) { var m = admOrg(s); return escDC(m ? m.name : s); }).join(', ') + '</span>' : '') +
       '<span class="chip">' + escDC(data) + '</span>' + (o.copiedFromOriginal ? '<span class="chip">Original data copied</span>' : '') + (o.hasPasscode ? '' : '<span class="chip">No passcode</span>') + '</div>' +
       '<div class="admacts">' +
       '<a class="tbtn go" href="/' + escDC(o.slug) + '">Open</a>' +
@@ -114,10 +115,40 @@ function viewAdmNew() {
     '<div class="fsec two" style="grid-template-columns:2fr 1fr"><div><label for="admcity">City</label><input type="text" id="admcity" maxlength="60"></div>' +
     '<div><label for="admstate">State</label><input type="text" id="admstate" maxlength="40"></div></div>' +
     '<div class="fsec check"><label><input type="checkbox" id="admlisted" checked> Show on the public list</label></div>' +
-    admPassFields("Organizer passcode") +
+    admInterFields(null) + admPassFields("Organizer passcode") +
     '<div class="fnote">Give this passcode to the club’s organizers. It opens only this club. Write it down — it is stored scrambled and can’t be shown again, only replaced.</div>' +
     '<div class="facts"><button class="fbtn ghost" type="button" data-adm="list">Cancel</button>' +
     '<button class="fbtn" type="submit"' + (ADM.busy ? ' disabled' : '') + '>' + (ADM.busy ? 'Creating…' : 'Create club') + '</button></div></form>';
+}
+// Inter-club: a club whose tournaments are played between member clubs.
+function admInterFields(o) {
+  var d = ADM.draft || (ADM.draft = { inter: !!(o && o.inter), members: ((o && o.members) || []).slice() });
+  var others = (ADM.orgs || []).filter(function (x) { return !x.inter && (!o || x.slug !== o.slug); });
+  var memberOf = o ? (ADM.orgs || []).filter(function (x) { return x.inter && (x.members || []).indexOf(o.slug) >= 0; }) : [];
+  if (memberOf.length) return '<div class="fnote">Member of ' + memberOf.map(function (x) { return escDC(x.name); }).join(', ') + ' (inter-club).</div>';
+  var h = '<div class="fsec check"><label><input type="checkbox" data-admdraft="inter"' + (d.inter ? ' checked' : '') + '> Inter-club \u2014 tournaments between clubs</label></div>';
+  if (!d.inter) return h;
+  h += '<div class="fsec"><label>Member clubs</label>' + (others.length ? '<div class="admmembers">' + others.map(function (x) {
+    return '<label class="admmem"><input type="checkbox" data-admdraft="member" value="' + escDC(x.slug) + '"' + (d.members.indexOf(x.slug) >= 0 ? ' checked' : '') + '> ' + escDC(x.name) + '</label>';
+  }).join('') + '</div>' : '<div class="admfixed">No other clubs yet.</div>') +
+    '<div class="fnote">Every team in this club\u2019s tournaments plays for one of these clubs. Name suggestions come from their player lists (names only \u2014 contact details stay in each club). Pick at least two.</div></div>';
+  return h;
+}
+document.addEventListener("change", function (e) {
+  if (DC.mode !== "admin" || !ADM.draft) return;
+  var el = e.target.closest && e.target.closest("[data-admdraft]"); if (!el) return;
+  if (el.getAttribute("data-admdraft") === "inter") { ADM.draft.inter = el.checked; return renderAdmin(); }
+  var v = el.value, m = ADM.draft.members.filter(function (x) { return x !== v; });
+  if (el.checked) m.push(v);
+  ADM.draft.members = m;
+});
+function admInterBody() {
+  var d = ADM.draft || {};
+  return { inter: !!d.inter, members: d.inter ? (d.members || []).slice() : [] };
+}
+function admInterErr() {
+  var d = ADM.draft || {};
+  return d.inter && (d.members || []).length < 2 ? "Pick at least two member clubs." : "";
 }
 function viewAdmEdit() {
   var o = admOrg(ADM.sel); if (!o) { ADM.view = "list"; return viewAdmList(); }
@@ -129,6 +160,7 @@ function viewAdmEdit() {
     '<div class="fsec two" style="grid-template-columns:2fr 1fr"><div><label for="admcity">City</label><input type="text" id="admcity" maxlength="60" value="' + escDC(o.city) + '"></div>' +
     '<div><label for="admstate">State</label><input type="text" id="admstate" maxlength="40" value="' + escDC(o.state) + '"></div></div>' +
     '<div class="fsec check"><label><input type="checkbox" id="admlisted"' + (o.listed ? ' checked' : '') + '> Show on the public list</label></div>' +
+    admInterFields(o) +
     '<div class="facts"><button class="fbtn ghost" type="button" data-adm="list">Cancel</button>' +
     '<button class="fbtn" type="submit"' + (ADM.busy ? ' disabled' : '') + '>' + (ADM.busy ? 'Saving…' : 'Save') + '</button></div></form>' +
     '<div class="lbl rule">Club status</div><div class="admform">' +
@@ -204,7 +236,7 @@ function renderAdmin() {
 
 // ---- actions -------------------------------------------------------------------
 function admGo(view, slug) {
-  ADM.view = view; ADM.sel = slug || null; ADM.err = ""; ADM.msg = ""; ADM.copyResult = null;
+  ADM.view = view; ADM.sel = slug || null; ADM.err = ""; ADM.msg = ""; ADM.copyResult = null; ADM.draft = null;
   window.scrollTo(0, 0); renderAdmin();
 }
 function admCheckPass() {
@@ -284,10 +316,11 @@ document.addEventListener("submit", function (e) {
   if (kind === "new") {
     var name = admVal("admname").trim(), slug = admVal("admslug").trim().toLowerCase();
     var err = !name ? "Give the club a name." : !ADM_SLUG.test(slug) ? "Check the link name: lowercase letters, numbers and dashes."
-      : ADM_RESERVED.indexOf(slug) >= 0 ? "That link name is reserved." : admCheckPass();
+      : ADM_RESERVED.indexOf(slug) >= 0 ? "That link name is reserved." : admInterErr() || admCheckPass();
     if (err) { ADM.err = err; return renderAdmin(); }
+    var ib = admInterBody();
     return admPost({ action: "orgCreate", slug: slug, name: name, city: admVal("admcity").trim(), state: admVal("admstate").trim(),
-      listed: admChecked("admlisted"), passcode: admVal("admp1").trim() }).then(function (j) {
+      listed: admChecked("admlisted"), passcode: admVal("admp1").trim(), inter: ib.inter, members: ib.members }).then(function (j) {
       if (!j || !j.ok) return;
       admGo("list"); ADM.msg = "Created " + name + " — " + location.host + "/" + slug; admLoad();
     });
@@ -295,7 +328,11 @@ document.addEventListener("submit", function (e) {
   if (kind === "edit") {
     var nm = admVal("admname").trim();
     if (!nm) { ADM.err = "Give the club a name."; return renderAdmin(); }
-    return admPost({ action: "orgUpdate", slug: ADM.sel, name: nm, city: admVal("admcity").trim(), state: admVal("admstate").trim(), listed: admChecked("admlisted") })
+    var ie = admInterErr(); if (ie) { ADM.err = ie; return renderAdmin(); }
+    var upd = { action: "orgUpdate", slug: ADM.sel, name: nm, city: admVal("admcity").trim(), state: admVal("admstate").trim(), listed: admChecked("admlisted") };
+    var eo = admOrg(ADM.sel);
+    if (ADM.draft && !(eo && (ADM.orgs || []).some(function (x) { return x.inter && (x.members || []).indexOf(eo.slug) >= 0; }))) { var ib2 = admInterBody(); upd.inter = ib2.inter; upd.members = ib2.members; }
+    return admPost(upd)
       .then(function (j) { if (!j || !j.ok) return; admGo("list"); ADM.msg = "Saved " + nm + "."; admLoad(); });
   }
   if (kind === "pass") {

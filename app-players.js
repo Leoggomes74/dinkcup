@@ -292,6 +292,7 @@ document.addEventListener("change", function (e) {
 // players (names only). Picking one keeps the spelling consistent.
 var PL_INPUTS = '[data-reg="p1"],[data-reg="p2"],[data-wl="p1"],[data-wl="p2"],[data-tform="p1"],[data-tform="p2"],[data-team$=":p:0"],[data-team$=":p:1"]';
 function plSuggest(root) {
+  if (typeof icOn === "function" && icOn()) return icSuggest(root);
   if (!DC.org || !S.db || !Array.isArray(S.db.players) || !S.db.players.length) return;
   var inputs = root.querySelectorAll(PL_INPUTS); if (!inputs.length) return;
   var dl = document.getElementById("dcplayers");

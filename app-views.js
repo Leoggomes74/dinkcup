@@ -256,6 +256,7 @@ function viewForm() {
       '<div class="fnote">' + (f.requireTeamName
         ? 'Entrants pick a team/entry name plus their player name(s).'
         : 'Entrants enter only player name(s); their entry is listed by player name everywhere in the app.') + ' Applies to every event in this tournament.</div></div>';
+    h += icScoreFields(f);
     h += '<div class="fsec"><label>Player waiver</label>' +
       '<button type="button" class="regtoggle ' + (f.waiverOn ? 'on' : 'off') + '" data-act="togglewaiver">' +
       (f.waiverOn ? '● Required — every player signs' : '○ Not required') + '</button>' +
@@ -428,6 +429,8 @@ function viewForm() {
               '<input type="text" data-team="' + ei + ':' + i + ':p:0" value="' + esc(t.players[0]) + '" placeholder="' + (single ? 'Player' : 'Player 1') + '">' +
               (single ? '' : '<input type="text" data-team="' + ei + ':' + i + ':p:1" value="' + esc(t.players[1]) + '" placeholder="Player 2">') +
             '</div>' +
+            (icOn() ? '<select class="icsel" data-team="' + ei + ':' + i + ':club"><option value="">\u2014 Club \u2014</option>' + icMembers().map(function (m) {
+              return '<option value="' + esc(m.slug) + '"' + (t.club === m.slug ? ' selected' : '') + '>' + esc(m.name) + '</option>'; }).join('') + '</select>' : '') +
             '<div class="rowfoot">' +
               (e.poolCount > 1 ? '<div class="pools">' + poolOpts.map(function (p) {
                 return '<button class="pbtn' + (t.pool === p ? ' on' : '') + '" data-act="pool" data-val="' + ei + ':' + i + ':' + p + '">' + L(p) + '</button>';
@@ -437,7 +440,8 @@ function viewForm() {
           '</div></div>';
       });
       h += '<button class="fbtn ghost wide" data-act="addrow" data-val="' + ei + '">+ Add ' + (single ? 'a player' : 'a team') + '</button>';
-      if (e.poolCount > 1 && e.teams.length) h += '<button class="fbtn ghost wide" data-act="autopool" data-val="' + ei + '">Redistribute pools evenly</button>';
+      if (icOn() && e.poolCount > 1 && icClash(e)) h += '<div class="fnote bad">Some pools have two teams from the same club. Tap <b>Redistribute</b> to keep clubs apart.</div>';
+      if (e.poolCount > 1 && e.teams.length) h += '<button class="fbtn ghost wide" data-act="autopool" data-val="' + ei + '">' + (icOn() ? 'Redistribute pools (clubs kept apart)' : 'Redistribute pools evenly') + '</button>';
     });
     if (f.error) h += '<div class="ferr">' + esc(f.error) + '</div>';
     h += '<div class="facts"><button class="fbtn ghost" data-act="step" data-val="1">‹ Setup</button>' +
@@ -540,7 +544,9 @@ function viewEvent() {
     h += '<div class="snap">' + esc(typeName(e.eventTypeId)) + ' · ' + esc(when(e)) + '</div>';
   }
 
+  if (S.tab === "now" && icOn()) h += icBoard(t, true);
   if (S.tab === "now") h += tabNow(t, e, v);
+  if (S.tab === "clubs") h += icOn() ? tabClubs(t) : tabNow(t, e, v);
   if (S.tab === "sched") h += tabSched(t, e, v);
   if (S.tab === "groups") h += tabGroups(t, e, v);
   if (S.tab === "rounds") h += tabRounds(t, e, v);
@@ -556,6 +562,7 @@ function viewEvent() {
   if (e.format === "mixer") tabs = [["now", "Now"], ["me", "Me"], ["sched", "Order"], ["rounds", "Rounds"], ["standings", "Standings"], ["teams", "Players"], ["recap", "Recap"], ["notes", "Say"], ["info", "Info"]];
   else if (e.format === "elim") tabs = tabs.filter(function (x) { return x[0] !== "groups"; });
   else if (!e.knockout) tabs = tabs.filter(function (x) { return x[0] !== "bracket"; });
+  if (icOn()) tabs.splice(1, 0, ["clubs", "Clubs"]);
   h += '<div class="nav"><div style="grid-template-columns:repeat(' + tabs.length + ',1fr)">' +
     tabs.map(function (x) {
       return '<button class="' + (S.tab === x[0] ? "on" : "") + '" data-act="tab" data-val="' + x[0] + '">' + x[1] + '</button>';
@@ -712,6 +719,7 @@ function viewHelp() {
     '<li><b>Courts</b> — tap a game’s court chip to pick another court or go back to automatic. Courts not assigned to that division are greyed out.</li>' +
     '<li><b>Game numbers</b> — after moving games or rebuilding the order, tap <b>Renumber games to match this order</b> on the Order tab so games are numbered 1, 2, 3\u2026 in the running order. It shows only when the numbers no longer match.</li>' +
     '<li><b>Printable score sheets</b> — from the Order tab.</li>' +
+    '<li><b>Inter-club tournaments</b> — a club marked inter-club by the DinkCup administrator plays tournaments between its member clubs. Every team picks the club it plays for; both players must come from that club (players on no club\u2019s list pick the club they play for). Name suggestions come from that club\u2019s player list. Registration puts teams of the same club in different pools where it can, and <b>Redistribute pools</b> in setup does the same. The <b>Clubs</b> tab adds up each club\u2019s points: placings 1st\u20134th in every division plus points per match won (set under Edit setup \u2192 Club scoring), and names the winning club once every division is decided.</li>' +
     '<li><b>Signing a waiver</b> — each player signs with their own name as registered (a parent signs with their own name for a minor), and confirms their email with a 6-digit code sent to it. No email on the phone? Sign in as organizer at the desk: the code is then not needed, so check the player is there in person. If the email or phone is already on file for another player, the signer confirms it is shared and the waiver shows <b>Check contacts</b> in the records.</li>' +
     '<li><b>Waiver records</b> — from the ⋯ menu or the Teams tab. See who hasn’t signed, every signature with contact and emergency details, and the date and time. Mark <b>Paper</b> for a paper waiver signed at the desk, or <b>Reset</b> to let a player sign again. <b>Copy link</b>, <b>Download CSV</b> or <b>Print</b>.</li>' +
     '<li><b>Teams &amp; players by division</b> — from the ⋯ menu (or <b>Printable team list</b> on the Teams tab), grouped by division and pool with waiver status.</li>' +
@@ -1314,15 +1322,17 @@ function tabTeamsOne(t, e, v, ro) {
     h += '<div class="regbox"><div class="regh">Register for ' + esc(typeName(e.eventTypeId)) + '</div>' +
       '<div class="regsub">' + esc(when(e)) + ' · no passcode needed' + (cap ? ' · ' + (cap - n) + ' place' + (cap - n === 1 ? '' : 's') + ' left' : '') + '</div>' +
       (t.fee ? '<div class="regfee">Entry fee · <b>' + esc(t.fee) + '</b></div>' : '') +
+      icSelect('data-reg="club"', S.reg.club) +
       (t.requireTeamName === false || e.format === "mixer" ? '' : '<div class="fsec"><label>' + (single ? 'Entry name' : 'Team name') + '</label><input type="text" data-reg="team" value="' + esc(S.reg.team) + '" placeholder="' + (single ? 'How should we list you?' : 'What is your team called?') + '" maxlength="40"></div>') +
       '<div class="fsec"><label>Your name</label><input type="text" data-reg="p1" value="' + esc(S.reg.p1) + '" placeholder="First and last name" maxlength="40"></div>' +
       (single ? '' : '<div class="fsec"><label>Partner name</label><input type="text" data-reg="p2" value="' + esc(S.reg.p2) + '" placeholder="First and last name" maxlength="40"></div>') +
       '<button class="fbtn wide"' + (S.regBusy ? ' disabled' : '') + ' data-act="register">' + (S.regBusy ? 'Registering\u2026' : 'Register') + '</button>' +
-      '<div class="fnote">' + (e.format === "mixer" ? 'You\u2019re added to the player list; partners are drawn at random once registration closes.' : 'You go straight into the draw and the emptiest pool.') + (t.fee ? ' The ' + esc(t.fee) + ' entry fee is payable to the Tournament Organization.' : '') + ' Organizers can correct any detail afterwards.</div></div>';
+      '<div class="fnote">' + (e.format === "mixer" ? 'You\u2019re added to the player list; partners are drawn at random once registration closes.' : (icOn() ? 'You go straight into the draw, in a pool away from your club\u2019s other teams where possible.' : 'You go straight into the draw and the emptiest pool.')) + (t.fee ? ' The ' + esc(t.fee) + ' entry fee is payable to the Tournament Organization.' : '') + ' Organizers can correct any detail afterwards.</div></div>';
   } else if (e.regOpen !== false && cap && n >= cap && !t.locked && t.regActive !== false) {
     var wq = e.waitlist || [];
     h += '<div class="regbox wlbox"><div class="regh">Waitlist · ' + esc(typeName(e.eventTypeId)) + '</div>' +
       '<div class="regsub">Event full · all ' + cap + ' spots taken · ' + wq.length + ' waiting</div>' +
+      icSelect('data-wl="club"', S.wl.club) +
       (t.requireTeamName === false || e.format === "mixer" ? '' : '<div class="fsec"><label>' + (single ? 'Entry name' : 'Team name') + '</label><input type="text" data-wl="team" value="' + esc(S.wl.team) + '" placeholder="' + (single ? 'How should we list you?' : 'What is your team called?') + '" maxlength="40"></div>') +
       '<div class="fsec"><label>Your name</label><input type="text" data-wl="p1" value="' + esc(S.wl.p1) + '" placeholder="First and last name" maxlength="40"></div>' +
       (single ? '' : '<div class="fsec"><label>Partner name</label><input type="text" data-wl="p2" value="' + esc(S.wl.p2) + '" placeholder="First and last name" maxlength="40"></div>') +
@@ -1341,7 +1351,7 @@ function tabTeamsOne(t, e, v, ro) {
     (v.mix ? v.mix.table : []).forEach(function (r) { recOf[r.player] = r; });
     (e.teams || []).forEach(function (x, i) {
       var pn = (x.players || [])[0] || x.name, r = recOf[pn];
-      h += '<div class="team"><div><div class="n">' + wvNames(t, [pn]) + '</div>' + (r && r.g ? '<div class="p">' + r.g + ' played · ' + r.pf + '\u2013' + r.pa + ' points</div>' : '') + '</div>' +
+      h += '<div class="team"><div><div class="n">' + wvNames(t, [pn]) + icChip(x.club) + '</div>' + (r && r.g ? '<div class="p">' + r.g + ' played · ' + r.pf + '\u2013' + r.pa + ' points</div>' : '') + '</div>' +
         '<div class="r">' + (r && r.g ? r.rec : '') + '</div>' +
         (t.locked ? '' : '<button class="tedit" data-act="editteam" data-val="' + i + '">Edit</button>') + '</div>';
     });
@@ -1352,7 +1362,7 @@ function tabTeamsOne(t, e, v, ro) {
       if (!inB.length) continue;
       if (pcB > 1) h += '<div class="lbl" style="color:var(--green)">Bracket ' + TModel.POOL_LETTERS[bi] + '</div>';
       inB.forEach(function (x) {
-        h += '<div class="team"><div><div class="n">' + esc(x.name) + '</div><div class="p">' + wvNames(t, x.players) + '</div></div>' +
+        h += '<div class="team"><div><div class="n">' + esc(x.name) + icChip(x.club) + '</div><div class="p">' + wvNames(t, x.players) + '</div></div>' +
           '<div class="r"></div>' +
           (t.locked ? '' : '<button class="tedit" data-act="editteam" data-val="' + idxOf[x.name] + '">Edit</button>') + '</div>';
       });
@@ -1361,7 +1371,7 @@ function tabTeamsOne(t, e, v, ro) {
     v.tables.forEach(function (rows, pi) {
       if (v.tables.length > 1) h += '<div class="lbl" style="color:var(--green)">Group ' + L(pi) + '</div>';
       rows.forEach(function (r) {
-        h += '<div class="team"><div><div class="n">' + esc(r.team) + '</div><div class="p">' + wvNames(t, r.players) + '</div></div>' +
+        h += '<div class="team"><div><div class="n">' + esc(r.team) + icChip(((e.teams || [])[idxOf[r.team]] || {}).club) + '</div><div class="p">' + wvNames(t, r.players) + '</div></div>' +
           '<div class="r">' + r.rec + '</div>' +
           (t.locked ? '' : '<button class="tedit" data-act="editteam" data-val="' + idxOf[r.team] + '">Edit</button>') + '</div>';
       });
@@ -1396,6 +1406,10 @@ function waitList(t, e, single, n, cap) {
 
 function tabRecap(t, e, v) {
   var evs = evsOf(t);
+  if (icOn()) return icBoard(t, true) + tabRecapBody(t, e, v, evs);
+  return tabRecapBody(t, e, v, evs);
+}
+function tabRecapBody(t, e, v, evs) {
   if (evs.length < 2 || S.recapAll === false) return tabRecapOne(t, e, v);
   var h = "";
   evs.forEach(function (x) {
@@ -1643,6 +1657,7 @@ function teamSheet() {
     (t.requireTeamName === false || e.format === "mixer" ? '' : '<div class="fsec"><label>' + (single ? 'Entry name' : 'Team name') + '</label><input type="text" data-tform="name" value="' + esc(d.name) + '" maxlength="40"></div>') +
     '<div class="fsec"><label>' + (single ? 'Player' : 'Player 1') + '</label><input type="text" data-tform="p1" value="' + esc(d.p1) + '" maxlength="40"></div>' +
     (single ? '' : '<div class="fsec"><label>Player 2</label><input type="text" data-tform="p2" value="' + esc(d.p2) + '" maxlength="40"></div>') +
+    icSelect('data-tform="club"', d.club, 'Club') +
     pools +
     (d.confirm
       ? '<div class="msg"><b>Remove “' + esc(d.name) + '”?</b> Its pool’s round robin is rebuilt and any scores already entered in that pool are cleared.</div>' +

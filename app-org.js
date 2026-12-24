@@ -51,6 +51,8 @@ function dcApi(extra) {
 function dcSetOrg(o) {
   if (!o || !DC.org) return;
   DC.name = o.name || DC.name; DC.city = o.city || ""; DC.state = o.state || "";
+  DC.inter = !!o.inter; DC.members = o.inter ? (o.members || []) : [];
+  if (DC.inter && typeof icLoad === "function") icLoad();
   try { localStorage.setItem("dc." + DC.org + ".name", DC.name); localStorage.setItem("dc.lastClub", DC.org); } catch (e) {}
   dcTitle();
 }

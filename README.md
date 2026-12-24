@@ -373,3 +373,24 @@ Without either, comments still post — no email is sent.
   `shared: true` saves the waiver with `flag` and `flagWith` (organizers only). Records show
   "Check contacts"; `waiverFlagOk` clears it.
 - `MAIL_OUTBOX_KEY` is for tests only (emails go to a Redis list). Never set it on Vercel.
+
+## Inter-club tournaments
+
+- **Setup (administrator only):** in Admin, tick **Inter-club** on a club and pick at least two
+  member clubs. Stored on the club record as `inter: true, members: [slugs]`. An inter-club
+  can't be a member of another, a member club can't become an inter-club, and deleting a club
+  removes it from every member list.
+- **Player names:** `GET /api/data?org=<inter>&roster=1` returns each member club's player
+  names (names only — the same names the clubs already show publicly). Name suggestions use the
+  chosen club's list.
+- **Teams:** every team has `club` (a member club's slug). Both players must play for that
+  club: a name on another member club's list is refused (server and page). Guests on no list
+  are allowed once a club is picked. Checked on registration, waitlist, quick edit and setup save.
+- **Pools:** registration and promotion from the waitlist put a team in the pool with fewest
+  teams of its club, keeping pool sizes even; **Redistribute pools** deals each club's teams
+  around the pools. Setup warns when a pool has two teams of the same club.
+- **Scoring:** `tournament.clubScore = { p: [1st, 2nd, 3rd, 4th], win }` (default 10/7/5/3 and 1
+  per match won). The **Clubs** tab adds placement points (counted once a division's final is
+  played; semifinal losers share 3rd when there is no third-place match) and match-win points.
+  Ties: more match wins, then point difference. The winning club is named once every division
+  is decided. In individual round robins each game win is shared by the two winners' clubs.
