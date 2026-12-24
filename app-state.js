@@ -570,6 +570,7 @@ document.addEventListener("click", function (e) {
   if (act === "backform") { S.thDraft = null; S.screen = S.retScreen || "home"; S.retScreen = null; window.scrollTo(0, 0); return render(); }
   if (act === "edit") return openEdit(val);
   if (act === "menu") { S.menu = S.menu === val ? null : val; return render(); }
+  if (act === "archtoggle") { S.archOpen = !S.archOpen; S.menu = null; return render(); }
   if (act === "closemenu") { S.menu = null; return render(); }
   if (act === "refresh") { S.sync = "loading"; render(); load(); return; }
 

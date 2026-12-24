@@ -472,3 +472,10 @@ a.fbtn{text-decoration:none;display:flex;align-items:center}
 .mecard{margin:0 16px 12px!important;width:calc(100% - 32px)!important}
 @media (min-width:700px){.mecard{margin-left:22px!important;margin-right:22px!important;width:calc(100% - 44px)!important}}
 .orgsignin{margin-top:22px!important}
+/* club home: sign in from the top bar; folded archive */
+.hdsign{border:0;background:rgba(255,255,255,.14);color:#fff;font-family:var(--f);font-weight:800;font-size:12px;border-radius:999px;padding:7px 12px;white-space:nowrap;min-height:32px;cursor:pointer}
+.hdsign:hover{background:rgba(255,255,255,.24)}
+.archtoggle{display:flex;justify-content:space-between;align-items:center;width:calc(100% - 32px);margin:18px 16px 8px;padding:12px 16px;border:0;border-radius:14px;background:var(--card);box-shadow:var(--sh);font-family:var(--f);font-size:14px;font-weight:700;color:var(--ink);cursor:pointer;min-height:48px}
+.archtoggle b{font-size:13px;color:var(--n7);font-variant-numeric:tabular-nums}
+@media (min-width:700px){.archtoggle{width:calc(100% - 44px);margin-left:22px;margin-right:22px}}
+@media (min-width:1080px){.archtoggle{width:calc(100% - 56px);margin-left:28px;margin-right:28px}}

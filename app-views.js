@@ -45,11 +45,11 @@ function syncChip() {
   return '<button class="syncchip' + cls + '" data-act="refresh"><i></i><span>' + label + '</span></button>';
 }
 
-function masthead(title, sub, back) {
+function masthead(title, sub, back, extra) {
   return '<div class="hd">' +
     (back ? '<button class="back" data-act="' + (S.retScreen && (S.screen === "types" || S.screen === "dirs" || S.screen === "themes") ? 'backform' : 'home') + '">‹</button>' : '') +
     '<div class="hdmain"><h1>' + title + '</h1><div class="sub">' + sub + '</div></div>' +
-    '<div class="tools">' + syncChip() + '</div></div>';
+    '<div class="tools">' + (extra || '') + syncChip() + '</div></div>';
 }
 
 // ---- home ------------------------------------------------------------------
@@ -57,7 +57,9 @@ function viewHome() {
   var menuHtml = '';
   var live = tours(), archived = (S.db.tournaments || []).filter(function (t) { return t.archived; })
     .sort(function (x, y) { var kx = (x.date || "") + (x.time || ""), ky = (y.date || "") + (y.time || ""); return ky < kx ? -1 : ky > kx ? 1 : (y.createdAt || 0) - (x.createdAt || 0); });
-  var h = masthead(DC.org && DC.name ? esc(DC.name) : "Pickleball<br>Tournaments", dcHomeSub(), false);
+  // A club's home: organizers can always sign in from the top bar, without scrolling.
+  var signTop = DC.org && !(S.unlocked && !S.scorer) ? '<button class="hdsign" data-dc="signin" aria-label="Organizer sign in">\ud83d\udd11 Organizer</button>' : '';
+  var h = masthead(DC.org && DC.name ? esc(DC.name) : "Pickleball<br>Tournaments", dcHomeSub(), false, signTop);
   // A club's home shows organizer tools only once an organizer has signed in; players
   // see their own buttons and the tournaments, with Organizer sign in below the list.
   // (The original single-club site keeps its old layout.)
@@ -106,9 +108,11 @@ function viewHome() {
       (S.menu === t.id ? (menuHtml = menu(t), '') : '') +
     '</div>';
   });
+  // Archived tournaments stay folded away until asked for, so the page stays short.
   if (archived.length) {
-    h += '</div><div class="lbl rule">Archived</div><div class="tlist">';
-    archived.forEach(function (t) {
+    h += '</div><button type="button" class="archtoggle" data-act="archtoggle" aria-expanded="' + (S.archOpen ? 'true' : 'false') + '">' +
+      '<span>Archived tournaments</span><b>' + archived.length + ' ' + (S.archOpen ? '\u25b4' : '\u25be') + '</b></button><div class="tlist">';
+    if (S.archOpen) archived.forEach(function (t) {
       h += '<div class="tcard arch"><button class="tmain" data-act="open" data-val="' + t.id + '">' +
         '<div class="tname">' + esc(t.name) + '</div><div class="tmeta">' + esc(when(t)) + '</div></button>' +
         '<button class="tmenu" data-act="menu" data-val="' + t.id + '">⋯</button>' +
