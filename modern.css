@@ -479,3 +479,23 @@ a.fbtn{text-decoration:none;display:flex;align-items:center}
 .archtoggle b{font-size:13px;color:var(--n7);font-variant-numeric:tabular-nums}
 @media (min-width:700px){.archtoggle{width:calc(100% - 44px);margin-left:22px;margin-right:22px}}
 @media (min-width:1080px){.archtoggle{width:calc(100% - 56px);margin-left:28px;margin-right:28px}}
+/* game alerts and messages */
+.albox,.alorg,.alres{background:var(--card);border-radius:var(--r);box-shadow:var(--sh);margin:0 16px 12px;padding:14px 16px}
+.albox.on{box-shadow:0 0 0 2px var(--green),var(--sh)}
+.alorg{background:var(--mint);box-shadow:none;margin-top:14px}
+.alt{font-size:14px;font-weight:800;color:var(--ink);margin-bottom:4px}
+.albox p,.alorg p,.alres p{margin:4px 0 10px;font-size:13px;line-height:1.45;color:var(--ink)}
+.albox p:last-child{margin-bottom:0}
+.alsoon{display:block;font-size:12.5px;color:var(--n7);margin:0 0 10px}
+.alshare{display:inline-block;border:1.5px solid currentColor;border-radius:4px;font-size:10px;line-height:12px;padding:0 3px;font-weight:800}
+.alacts{display:flex;flex-wrap:wrap;gap:8px}
+.alacts .tbtn{white-space:nowrap}
+.albox .fbtn.wide{width:100%;margin:2px 0 0}
+.alhow .alchk{display:flex;gap:10px;align-items:flex-start;font-weight:600!important;font-size:13px!important;margin:8px 0 0;cursor:pointer}
+.alhow .alchk input{width:18px;height:18px;margin:0;flex:none;accent-color:var(--green)}
+.almsg{background:var(--card);border-radius:var(--r);box-shadow:var(--sh);margin:0 16px 10px;padding:12px 14px;font-size:13px}
+.almsg .alk{font-size:11.5px;color:var(--n7);font-weight:600;margin-bottom:4px}
+.almsg .alx{white-space:pre-wrap;color:var(--ink);margin-top:2px}
+.alres{margin-top:16px;box-shadow:0 0 0 2px var(--green),var(--sh)}
+@media (min-width:700px){.albox,.alorg,.alres,.almsg{margin-left:22px;margin-right:22px}}
+@media (min-width:1080px){.albox,.alorg,.alres,.almsg{margin-left:28px;margin-right:28px}}

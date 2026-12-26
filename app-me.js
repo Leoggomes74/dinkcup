@@ -228,6 +228,7 @@ function tabMe(t) {
   } else if (list.length) {
     h += '<div class="empty small">All your games are finished. Thanks for playing!</div>';
   }
+  if (nxt) h += alBox(t, p);
 
   // numbers
   var tot = st.pf + st.pa;

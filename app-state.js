@@ -1077,6 +1077,15 @@ function startApp() {
       if (pk) psCheckKey(S.pcard, decodeURIComponent(pk[1]));
       return;
     }
+    // Links from game alerts and messages: ?t=<tournament>[&tab=me]
+    var tq = /[?&]t=([^&]+)/.exec(location.search);
+    if (tq) {
+      var tb = /[?&]tab=([a-z]+)/.exec(location.search);
+      S.tourId = decodeURIComponent(tq[1]); S.screen = "event"; S.evId = null; S.menu = null;
+      S.tab = tb && tb[1] === "me" ? "me" : "now";
+      try { history.replaceState(null, "", location.pathname); } catch (e) {}
+      return;
+    }
     var m = /[?&]waiver=([^&]+)/.exec(location.search);
     if (!m) return;
     S.tourId = decodeURIComponent(m[1]); S.screen = "waiver"; S.wvFrom = { screen: "event", tab: "teams" }; S.wv = wvBlank();

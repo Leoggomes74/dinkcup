@@ -434,3 +434,11 @@ Without either, comments still post — no email is sent.
   starts or end after it ends, and can't end before it starts. Out-of-range picks are reset to
   the nearest allowed day with a message; saving re-checks (page and server, `datesErr`).
 - Older tournaments without end dates are treated as one-day (end = start) when edited.
+
+## Game alerts and messages to players
+
+- **Players** turn alerts on from the Me tab (pick your name, then *Alert me when I'm up*). The phone gets a notification when the player is on deck (second game left on a court) and when it's their turn (first game left on a court). Someone already playing doesn't also get an on-deck alert. Each alert goes out once. On iPhone, alerts need DinkCup added to the Home Screen (iOS 16.4 or later).
+- **Organizers** start and stop alerts on the Now tab. Alerts follow the same running order and courts the Now tab shows, and they only cover the current day of play. Any score, order, court or setup change checks them.
+- **Message players** (Now tab, organizers) sends email and/or phone alerts to everyone, a division or the waitlist. Emails come from the newest signed waiver, then Club players (member clubs too for inter-clubs). Replies go to the tournament's contact email. There's a limit of 20 messages per tournament per day, and the last 20 are listed.
+- How it works: standard Web Push, through `sw.js`. It is a service worker that only shows notifications and caches nothing. The push key pair is created on first use and kept in Redis (`dc:vapid`), so nothing needs setting up in Vercel. Phones are stored per tournament under `<club>:push:<tournament>`. The server only sends to the Chrome/Android, Firefox, Apple and Microsoft push services. The `web-push` package is in `package.json`.
+- Test-only: `PUSH_OUTBOX_KEY` puts pushes into a Redis list instead of sending them. Never set it on Vercel.

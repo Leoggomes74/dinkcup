@@ -2,7 +2,7 @@
   "name": "DinkCup Tournament",
   "short_name": "DinkCup",
   "start_url": "/",
-  "display": "browser",
+  "display": "standalone",
   "background_color": "#123524",
   "theme_color": "#123524",
   "icons": [
@@ -30,5 +30,7 @@
       "type": "image/svg+xml",
       "purpose": "any"
     }
-  ]
+  ],
+  "scope": "/",
+  "id": "/"
 }

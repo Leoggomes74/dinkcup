@@ -608,6 +608,7 @@ function tabNow(t, e, v) {
     }).join('') + '</select></label>';
     h += '</div>';
   }
+  h += alOrgBox(t);
   if (t.locked) h += '<div class="snap">Scoring locked — results are final</div>';
   var filtered = fd !== "all" || fc !== "all";
   if (!live.length) {
@@ -672,6 +673,8 @@ function viewHelp() {
   h += sec("Finding your tournament", '<p>The home screen lists every open tournament. Tap one to open it. Past tournaments are under <b>Archived</b>, newest first.</p>' +
     '<p>Each tournament can have its own <b>theme</b>, so its pages may look different (holiday colors, snow in the header…). The home screen always uses the standard look.</p>' +
     '<p>If a tournament has more than one division (e.g. Men’s Doubles and Mixed), the chips at the top switch between them. Most tabs can also show <b>All divisions</b> at once.</p>');
+  h += sec("Game alerts and messages", '<p><b>Players:</b> on the <b>Me</b> tab, pick your name and tap <b>Alert me when I\u2019m up</b>. Your phone then gets a notification when you\u2019re <b>on deck</b> (next on a court) and when it\u2019s <b>your turn</b>. <b>Send me a test</b> checks that alerts show on your phone. On iPhone, first tap <b>Share</b> and <b>Add to Home Screen</b>, then open DinkCup from the new icon: iPhones only show alerts from Home Screen apps.</p>' +
+    '<p><b>Organizers:</b> on the <b>Now</b> tab, tap <b>Start game alerts</b> when play begins. Alerts follow the courts and running order on the Now tab and the scores you enter; each alert goes out once. Tap <b>Stop alerts</b> at the end of the day. <b>Message players</b> sends an email and/or a phone alert to everyone, one division or the waitlist. Emails come from signed waivers and Club players, and replies go to the tournament\u2019s contact email.</p>');
   h += sec("Your games (Me tab)", '<p>Open the <b>Me</b> tab and pick your name. Your phone remembers it for this tournament. You’ll see, across every division you play in:</p><ul class="hlplist">' +
     '<li><b>Up next</b> or <b>On court now</b> — the game number, court, opponents, partner, and how many games are ahead of yours.</li>' +
     '<li><b>Your record</b> — wins and losses, win rate, share of points won, average margin, sets won (best-of-3), best win, closest game and streaks.</li>' +
@@ -1759,6 +1762,7 @@ function render() {
   else if (S.screen === "pcard") h = viewScoreCard();
   else if (S.screen === "pfind") h = viewPlayerFind();
   else if (S.screen === "clubwaiver") h = viewClubWaiver();
+  else if (S.screen === "msg") h = viewMsg();
   else if (S.screen === "new" || S.screen === "edit") h = S.form ? viewForm() : viewHome();
   else h = viewEvent();
   h += sheet() + teamSheet() + courtSheet() + qualSheet() + gate() + confirmBox();
