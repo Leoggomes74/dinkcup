@@ -118,6 +118,231 @@ async function mailDirector(space, db, tour, note) {
   await sendMail({ to: d.email, subject, html, text, fromName: tour.name });   // best-effort; comment already saved
 }
 
+// ---- Game alerts and messages to players (Web Push) ------------------------
+// Players turn on alerts on their phone (Me tab). The phone gives us a push
+// address; we keep it with the player's name, per tournament, in
+// <club>:push:<tournament>. When the organizer has started alerts, every save
+// that can move the running order checks each court: the first game left on a
+// court is "you're up", the second "on deck". Each alert goes out once.
+// The VAPID key pair is made on first use and kept in Redis (dc:vapid), so
+// nothing needs setting up in Vercel. Test-only: PUSH_OUTBOX_KEY puts pushes in
+// a Redis list instead of sending them. Never set it on Vercel.
+const PUSH_OUTBOX = process.env.PUSH_OUTBOX_KEY || "";
+const PUSH_MAX_SUBS = 600;
+// Push services of Chrome/Android, Firefox, Safari/iPhone and Edge. We only ever
+// send to these, so a made-up address can't make the server call anywhere else.
+const PUSH_HOST_RE = /^(fcm\.googleapis\.com|updates\.push\.services\.mozilla\.com|web\.push\.apple\.com|[a-z0-9-]+\.notify\.windows\.com)$/;
+const B64URL_RE = /^[A-Za-z0-9_-]+={0,2}$/;
+let VAPID = null;
+const webpush = async () => (await import("web-push"));
+async function vapidKeys() {
+  if (VAPID) return VAPID;
+  let raw = await kv(["GET", "dc:vapid"]);
+  if (!raw) {
+    const k = (await webpush()).generateVAPIDKeys();
+    await kv(["SET", "dc:vapid", JSON.stringify(k), "NX"]);
+    raw = await kv(["GET", "dc:vapid"]);
+  }
+  VAPID = JSON.parse(raw);
+  return VAPID;
+}
+const pushKey = (space, tid) => space.keyPrefix + "push:" + String(tid).slice(0, 80);
+const sentKey = (space, tid) => space.keyPrefix + "alertsent:" + String(tid).slice(0, 80);
+const msgLogKey = (space, tid) => space.keyPrefix + "msglog:" + String(tid).slice(0, 80);
+const pNorm = s => String(s || "").trim().toLowerCase();
+// A push subscription as the browser gives it, checked; null when not acceptable.
+function cleanSub(s) {
+  if (!s || typeof s !== "object") return null;
+  const endpoint = String(s.endpoint || "");
+  if (endpoint.length > 800) return null;
+  let u; try { u = new URL(endpoint); } catch { return null; }
+  if (u.protocol !== "https:" || u.port || u.username || u.password || !PUSH_HOST_RE.test(u.hostname)) return null;
+  const k = s.keys || {}, p256dh = String(k.p256dh || ""), auth = String(k.auth || "");
+  if (!B64URL_RE.test(p256dh) || p256dh.length < 80 || p256dh.length > 100) return null;
+  if (!B64URL_RE.test(auth) || auth.length < 16 || auth.length > 32) return null;
+  return { endpoint, keys: { p256dh, auth } };
+}
+async function readSubs(space, tid) {
+  const flat = (await kv(["HGETALL", pushKey(space, tid)])) || [];
+  const out = [];
+  for (let i = 0; i + 1 < flat.length; i += 2) { try { out.push({ f: flat[i], ...JSON.parse(flat[i + 1]) }); } catch { /* skip */ } }
+  return out;
+}
+// Sends one payload to some subscriptions. Gone ones (404/410) are removed.
+async function pushTo(space, tid, subs, payload, ttl) {
+  if (!subs.length) return { sent: 0, failed: 0 };
+  let sent = 0, failed = 0;
+  if (PUSH_OUTBOX) {
+    for (const s of subs) await kv(["RPUSH", PUSH_OUTBOX, JSON.stringify({ to: s.n, endpoint: s.e, ...payload })]);
+    return { sent: subs.length, failed: 0 };
+  }
+  const wp = await webpush(), v = await vapidKeys();
+  const opts = { TTL: ttl || 900, urgency: "high", timeout: 6000,
+    vapidDetails: { subject: GMAIL_USER ? "mailto:" + GMAIL_USER : "https://dinkcup.com", publicKey: v.publicKey, privateKey: v.privateKey } };
+  const body = JSON.stringify(payload);
+  await Promise.all(subs.map(async s => {
+    try { await wp.sendNotification({ endpoint: s.e, keys: s.k }, body, opts); sent++; }
+    catch (e) {
+      failed++;
+      const c = e && e.statusCode;
+      if (c === 404 || c === 410) await kv(["HDEL", pushKey(space, tid), s.f]).catch(() => {});
+      else console.error("push failed:", c || (e && e.message));
+    }
+  }));
+  return { sent, failed };
+}
+// The core model (app-core.js) runs here too, so alerts follow exactly the
+// courts and running order the pages show.
+let TMODEL = null;
+async function tmodel() {
+  if (TMODEL) return TMODEL;
+  const fs = await import("node:fs"), vm = await import("node:vm");
+  const src = fs.readFileSync(new URL("../app-core.js", import.meta.url), "utf8");
+  const ctx = vm.createContext({ window: {} });
+  vm.runInContext(src, ctx, { filename: "app-core.js" });
+  TMODEL = ctx.window.TModel;
+  return TMODEL;
+}
+// Everyone in the tournament: name key -> display name. With the waitlist too.
+function tourPeople(tour, withWait) {
+  const out = new Map(), add = n => { const k = pNorm(n); if (k && !out.has(k)) out.set(k, String(n).trim()); };
+  for (const ev of tour.events || []) {
+    const mix = ev.format === "mixer";
+    for (const tm of ev.teams || []) {
+      const ps = (tm.players || []).filter(Boolean);
+      (mix ? [ps[0] || tm.name] : (ps.length ? ps : [tm.name])).forEach(add);
+    }
+    if (withWait) for (const w of ev.waitlist || []) ((w.players || []).filter(Boolean).length ? w.players : [w.name]).forEach(add);
+  }
+  return out;
+}
+function rowSides(r) {
+  const m = r.m, ev = r.ev;
+  if (ev.format === "mixer") return [(m.pa || []).filter(Boolean), (m.pb || []).filter(Boolean)];
+  const side = nm => { const tm = (ev.teams || []).find(x => x.name === nm); const ps = tm ? (tm.players || []).filter(Boolean) : []; return ps.length ? ps : [nm]; };
+  return [side(m.teamA), side(m.teamB)];
+}
+// Which day of the tournament alerts follow: the day the organizer started them
+// on, or a later day once a game of that day has a score.
+function alertDay(rows, st) {
+  let d = Number(st.day) || 0;
+  rows.forEach(r => { if (r.m.status !== "upcoming" && r.day > d) d = r.day; });
+  return d;
+}
+function firstOpenDay(rows) {
+  const r = rows.find(x => x.m.status !== "done");
+  return r ? r.day : 0;
+}
+async function runAlerts(space, db, tid) {
+  try {
+    const st = db.alerts && db.alerts[tid];
+    if (!st || !st.on) return;
+    const tour = (db.tournaments || []).find(x => x.id === tid);
+    if (!tour || tour.locked || tour.archived) return;
+    const subs = await readSubs(space, tid);
+    if (!subs.length) return;
+    const TM = await tmodel();
+    const rows = TM.master(JSON.parse(JSON.stringify(tour)));
+    const cn = TM.courtsOf(tour), day = alertDay(rows, st);
+    const queues = new Map();
+    rows.forEach(r => {
+      if (r.day !== day || r.m.status === "done" || r.m.ready === false || !r.m.teamA || !r.m.teamB) return;
+      const c = cn.length ? r.courtIdx : -1;
+      if (!queues.has(c)) queues.set(c, []);
+      queues.get(c).push(r);
+    });
+    const cands = [];
+    queues.forEach((q, c) => {
+      if (c === -1) q.slice(0, 4).forEach(r => cands.push({ kind: "soon", r }));
+      else { if (q[0]) cands.push({ kind: "now", r: q[0] }); if (q[1]) cands.push({ kind: "deck", r: q[1] }); }
+    });
+    if (!cands.length) return;
+    const sent = new Set((await kv(["SMEMBERS", sentKey(space, tid)])) || []);
+    const typeName = id => { const x = (db.eventTypes || []).find(y => y.id === id); return x ? x.name : ""; };
+    const url = "/" + (space.org || "") + "?t=" + encodeURIComponent(tid) + "&tab=me";
+    // Players in a game that is up now hear about their next game when that one ends.
+    const busy = new Set();
+    cands.forEach(c => { if (c.kind === "now") rowSides(c.r).flat().forEach(n => busy.add(pNorm(n))); });
+    let fresh = !sent.size;
+    for (const { kind, r } of cands) {
+      const m = r.m, gid = kind + ":" + sha([r.key, m.teamA, m.teamB].join("|")).slice(0, 16);
+      const [a, b] = rowSides(r);
+      const who = [...new Set([...a, ...b].map(pNorm))].filter(n => !(kind === "deck" && busy.has(n)));
+      const to = [];
+      for (const n of who) {
+        const id = gid + ":" + sha(n).slice(0, 8);
+        if (sent.has(id)) continue;
+        const mine = subs.filter(s => s.n === n);
+        // Already playing, or no phone: nothing to send, but don't send it later either.
+        if (kind === "now" && m.status === "live") { if (mine.length) await kv(["SADD", sentKey(space, tid), id]); continue; }
+        if (!mine.length) continue;
+        if (Number(await kv(["SADD", sentKey(space, tid), id])) !== 1) continue;   // another save sent it
+        if (fresh) { await kv(["EXPIRE", sentKey(space, tid), 14 * 24 * 3600]); fresh = false; }
+        to.push(...mine);
+      }
+      if (!to.length) continue;
+      const court = r.courtName || "", div = typeName(r.ev.eventTypeId);
+      const game = "Game #" + m.no, match = a.join(" & ") + " vs " + b.join(" & ");
+      const title = kind === "now" ? "You\u2019re up! " + game + (court ? " \u00b7 " + court : "")
+        : kind === "deck" ? "On deck: " + game + (court ? " \u00b7 " + court : "")
+        : "Get ready: " + game;
+      const lead = kind === "now" ? (court ? "Head to " + court + " now." : "Your game is next.")
+        : kind === "deck" ? "You play next" + (court ? " on " + court : "") + ", after the game now on court."
+        : "Your game is coming up soon.";
+      await pushTo(space, tid, to, { title, body: lead + "\n" + match + (div ? " \u00b7 " + div : ""), url, tag: "dc-" + tid + "-" + r.key }, kind === "now" ? 600 : 1800);
+    }
+  } catch (e) { console.error("alerts failed:", e && e.message); }
+}
+// Organizer messages: everyone in the tournament, a division or the waitlist.
+function audience(tour, to) {
+  if (to === "wait") {
+    const out = new Map();
+    for (const ev of tour.events || []) for (const w of ev.waitlist || []) ((w.players || []).filter(Boolean).length ? w.players : [w.name]).forEach(n => { const k = pNorm(n); if (k && !out.has(k)) out.set(k, String(n).trim()); });
+    return out;
+  }
+  if (to && to !== "all") {
+    const ev = (tour.events || []).find(e => e.id === to);
+    return ev ? tourPeople({ events: [ev] }, false) : null;
+  }
+  return tourPeople(tour, false);
+}
+// Email for each name: the newest signed waiver in this tournament, then the
+// club's player list (and, for an inter-club, the member clubs' lists).
+async function emailsFor(space, db, tour, names) {
+  const ok = e => /^[^\s@<>",;]+@[^\s@<>",;]+\.[^\s@<>",;]+$/.test(e || "");
+  const out = new Map(), lists = [db.players || []];
+  if (space.rec && space.rec.inter && (space.rec.members || []).length) {
+    const raws = (await kv(["MGET", ...space.rec.members.map(s => "org:" + s + ":db")])) || [];
+    raws.forEach(x => { try { const d = x ? JSON.parse(x) : null; if (d && Array.isArray(d.players)) lists.push(d.players); } catch { /* skip */ } });
+  }
+  const wv = [...(tour.waivers || [])].sort((x, y) => (y.at || 0) - (x.at || 0));
+  for (const [k] of names) {
+    const w = wv.find(x => pNorm(x.player) === k && ok(x.email));
+    if (w) { out.set(k, String(w.email).trim()); continue; }
+    for (const l of lists) {
+      const p = l.find(x => normName(x && x.name) === normName(k) && ok(x.email));
+      if (p) { out.set(k, String(p.email).trim()); break; }
+    }
+  }
+  return out;
+}
+async function sendMany(list, fromName, replyTo) {
+  if (!list.length) return { sent: 0, failed: 0 };
+  let sent = 0, failed = 0;
+  if (MAIL_OUTBOX || !(GMAIL_USER && GMAIL_PASS)) {
+    for (const m of list) (await sendMail({ ...m, fromName })) ? sent++ : failed++;
+    return { sent, failed };
+  }
+  const nodemailer = (await import("nodemailer")).default;
+  const tx = nodemailer.createTransport({ service: "gmail", pool: true, maxConnections: 2, maxMessages: 200, auth: { user: GMAIL_USER, pass: GMAIL_PASS }, connectionTimeout: 8000, socketTimeout: 15000 });
+  const from = '"' + String(fromName || "DinkCup").replace(/["\r\n]/g, "") + '" <' + GMAIL_USER + '>';
+  await Promise.all(list.map(m => tx.sendMail({ from, to: m.to, subject: m.subject, html: m.html, text: m.text, ...(replyTo ? { replyTo } : {}) })
+    .then(() => { sent++; }, e => { failed++; console.error("email failed:", e && e.message); })));
+  tx.close();
+  return { sent, failed };
+}
+const MSG_PER_DAY = 20, MSG_MAX_PEOPLE = 250;
+
 async function kv(command) {
   if (!URL_ || !TOKEN) throw new Error("KV not configured");
   const r = await fetch(URL_, {
@@ -723,7 +948,7 @@ const TOO_MANY = { error: "Too many wrong passcodes. Wait 15 minutes and try aga
 // ---- limits on the forms anyone can use (no passcode) -------------------------
 // Per device (IP), per 10 minutes. Organizers (correct passcode) are not limited.
 // Generous enough for a few players sharing one Wi-Fi; they slow down mass fakes.
-const OPEN_LIMITS = { register: 8, waitlist: 8, note: 6, signWaiver: 30, waiverCode: 10, joinCode: 10, joinClub: 20 };
+const OPEN_LIMITS = { register: 8, waitlist: 8, note: 6, signWaiver: 30, waiverCode: 10, joinCode: 10, joinClub: 20, pushSub: 40, pushUnsub: 40, pushTest: 10 };
 const OPEN_WINDOW = 10 * 60;
 async function openLimited(space, req, action) {
   const max = OPEN_LIMITS[action];
@@ -782,6 +1007,8 @@ export default async function (req, res) {
         const reg = await readOrgs();
         return res.status(200).json({ orgs: reg.orgs.filter(o => o.listed !== false && !o.disabled).map(o => orgPublic(o, reg)).sort((a, b) => a.name.localeCompare(b.name)) });
       }
+      // The public half of the push key, for phones turning on game alerts.
+      if (queryFlag(req, "vapid")) return res.status(200).json({ key: (await vapidKeys()).publicKey });
       const space = await resolveSpace(req, res, null);
       if (!space) return;
       if (!space.org) {
@@ -1000,7 +1227,7 @@ async function handleOrgAdmin(req, res, body, attempt) {
 
 async function handlePost(space, req, res, body, attempt) {
   {
-    const OPEN = new Set(["note", "register", "waitlist", "signWaiver", "waiverCode", "joinCode", "joinClub"]);   // actions that need no passcode
+    const OPEN = new Set(["note", "register", "waitlist", "signWaiver", "waiverCode", "joinCode", "joinClub", "pushSub", "pushUnsub", "pushTest"]);   // actions that need no passcode
     const SCORE_ONLY = new Set(["score", "clearScore"]);      // actions a tournament's results passcode may do
     const pin = String(body.pin || "").slice(0, 16);
     const { db } = await readDb(space);
@@ -1526,6 +1753,99 @@ async function handlePost(space, req, res, body, attempt) {
       return res.status(200).json({ t, db: pub(db, isAdmin) });
     }
 
+    // ---- game alerts and messages -------------------------------------------
+    if (a === "pushTest") {
+      const tour = find(body.tournamentId);
+      if (!tour) return res.status(404).json({ error: "no such tournament" });
+      const ep = String(body.endpoint || "").slice(0, 800);
+      const raw = ep ? await kv(["HGET", pushKey(space, tour.id), sha(ep).slice(0, 32)]) : null;
+      if (!raw) return res.status(404).json({ error: "Alerts are off for this phone." });
+      const sub = { f: sha(ep).slice(0, 32), ...JSON.parse(raw) };
+      const r = await pushTo(space, tour.id, [sub], { title: "DinkCup alerts work \ud83c\udfbe", body: "This is how you\u2019ll hear when you\u2019re up in " + tour.name + ".", url: "/" + (space.org || "") + "?t=" + encodeURIComponent(tour.id) + "&tab=me", tag: "dc-test" }, 300);
+      return res.status(200).json({ ok: true, sent: r.sent });
+    }
+    if (a === "pushSub" || a === "pushUnsub") {
+      const tour = find(body.tournamentId);
+      if (!tour) return res.status(404).json({ error: "no such tournament" });
+      const key = pushKey(space, tour.id);
+      if (a === "pushUnsub") {
+        const ep = String(body.endpoint || "").slice(0, 800);
+        if (ep) await kv(["HDEL", key, sha(ep).slice(0, 32)]);
+        return res.status(200).json({ ok: true });
+      }
+      if (tour.archived || tour.locked) return res.status(409).json({ error: "This tournament is over." });
+      const sub = cleanSub(body.sub);
+      if (!sub) return res.status(400).json({ error: "This phone\u2019s browser can\u2019t get alerts from DinkCup." });
+      const people = tourPeople(tour, true), n = pNorm(body.name);
+      if (!people.has(n)) return res.status(409).json({ error: "Pick your name from this tournament first." });
+      const f = sha(sub.endpoint).slice(0, 32);
+      if (Number(await kv(["HLEN", key])) >= PUSH_MAX_SUBS && !(await kv(["HEXISTS", key, f]))) return res.status(409).json({ error: "This tournament has too many phones with alerts." });
+      await kv(["HSET", key, f, JSON.stringify({ e: sub.endpoint, k: sub.keys, n, at: Date.now() })]);
+      await kv(["EXPIRE", key, 60 * 24 * 3600]);
+      // A phone that turns alerts on mid-tournament gets its next alert straight away.
+      await runAlerts(space, db, tour.id);
+      return res.status(200).json({ ok: true, name: people.get(n) });
+    }
+    if (a === "alertsOn") {
+      const tour = find(body.tournamentId);
+      if (!tour) return res.status(404).json({ error: "no such tournament" });
+      db.alerts = db.alerts && typeof db.alerts === "object" ? db.alerts : {};
+      if (body.on) {
+        if (tour.locked || tour.archived) return res.status(409).json({ error: "This tournament is over." });
+        const TM = await tmodel();
+        db.alerts[tour.id] = { on: true, at: Date.now(), day: firstOpenDay(TM.master(JSON.parse(JSON.stringify(tour)))) };
+      } else delete db.alerts[tour.id];
+      const t = await writeDb(db);
+      if (body.on) await runAlerts(space, db, tour.id);
+      return res.status(200).json({ t, db: pub(db, isAdmin) });
+    }
+    if (a === "msgInfo" || a === "message") {
+      const tour = find(body.tournamentId);
+      if (!tour) return res.status(404).json({ error: "no such tournament" });
+      const subs = await readSubs(space, tour.id);
+      const all = tourPeople(tour, true), mails = await emailsFor(space, db, tour, all);
+      const sum = ppl => ({ people: ppl.size, emails: [...ppl.keys()].filter(k => mails.has(k)).length,
+        phones: subs.filter(s => ppl.has(s.n)).length, noEmail: [...ppl].filter(([k]) => !mails.has(k)).map(([, v]) => v).sort() });
+      if (a === "msgInfo") {
+        const groups = { all: sum(audience(tour, "all")), wait: sum(audience(tour, "wait")) };
+        (tour.events || []).forEach(e => { groups[e.id] = sum(audience(tour, e.id)); });
+        const log = ((await kv(["LRANGE", msgLogKey(space, tour.id), 0, 19])) || []).map(x => { try { return JSON.parse(x); } catch { return null; } }).filter(Boolean);
+        return res.status(200).json({ ok: true, groups, mail: mailReady(), log });
+      }
+      const ppl = audience(tour, clean(body.to, 40) || "all");
+      if (!ppl) return res.status(404).json({ error: "no such division" });
+      const subject = clean(body.subject, 120), text = clean(body.text, 2000);
+      if (!text) return res.status(400).json({ error: "Write a message first." });
+      const byMail = !!body.email && mailReady(), byPush = !!body.push;
+      if (!byMail && !byPush) return res.status(400).json({ error: "Choose email or phone alerts." });
+      if (ppl.size > MSG_MAX_PEOPLE) return res.status(409).json({ error: "Too many players for one message." });
+      const dk = space.keyPrefix + "msgday:" + tour.id + ":" + new Date().toISOString().slice(0, 10);
+      const n = Number(await kv(["INCR", dk])); if (n === 1) await kv(["EXPIRE", dk, 2 * 24 * 3600]);
+      if (n > MSG_PER_DAY) return res.status(429).json({ error: "That\u2019s " + MSG_PER_DAY + " messages today for this tournament \u2014 try again tomorrow." });
+      const origin = APP_URL ? APP_URL.replace(/\/+$/, "") : "https://" + String(req.headers["x-forwarded-host"] || req.headers.host || "dinkcup.com").split(",")[0].trim();
+      const path = "/" + (space.org || "") + "?t=" + encodeURIComponent(tour.id);
+      const subj = subject || "Message from " + tour.name;
+      let em = { sent: 0, failed: 0 }, ph = { sent: 0, failed: 0 };
+      if (byMail) {
+        const foot = "Sent by the organizer of " + tour.name + (space.name ? " (" + space.name + ")" : "") + " through DinkCup.";
+        const list = [...ppl.keys()].filter(k => mails.has(k)).map(k => ({
+          to: mails.get(k), subject: subj,
+          text: "Hi " + ppl.get(k) + ",\n\n" + text + "\n\n" + tour.name + ": " + origin + path + "\n\n" + foot,
+          html: '<div style="font-family:system-ui,sans-serif;font-size:15px;color:#123524;line-height:1.5">' +
+            '<p style="margin:0 0 12px">Hi ' + escH(ppl.get(k)) + ',</p><p style="margin:0 0 16px;white-space:pre-wrap">' + escH(text) + '</p>' +
+            '<p style="margin:0 0 16px"><a href="' + escH(origin + path) + '" style="color:#2f6b45">Open ' + escH(tour.name) + '</a></p>' +
+            '<p style="margin:0;font-size:12px;color:#5b6b60">' + escH(foot) + '</p></div>'
+        }));
+        const rt = /^[^\s@<>",;]+@[^\s@<>",;]+\.[^\s@<>",;]+$/.test(tour.email || "") ? tour.email : "";
+        em = await sendMany(list, tour.name, rt);
+      }
+      if (byPush) ph = await pushTo(space, tour.id, subs.filter(s => ppl.has(s.n)), { title: subject || tour.name, body: text.slice(0, 240), url: path, tag: "dc-msg-" + Date.now() }, 24 * 3600);
+      const entry = { at: Date.now(), to: clean(body.to, 40) || "all", subject, text: text.slice(0, 300), emails: em.sent, phones: ph.sent, failed: em.failed + ph.failed };
+      await kv(["LPUSH", msgLogKey(space, tour.id), JSON.stringify(entry)]);
+      await kv(["LTRIM", msgLogKey(space, tour.id), 0, 19]);
+      return res.status(200).json({ ok: true, emails: em.sent, phones: ph.sent, failed: em.failed + ph.failed, noEmail: byMail ? sum(ppl).noEmail : [] });
+    }
+
     if (a === "score" || a === "clearScore") {
       const tour = find(body.tournamentId);
       if (!tour) return res.status(404).json({ error: "no such tournament" });
@@ -1571,6 +1891,8 @@ async function handlePost(space, req, res, body, attempt) {
     } else if (a === "purge") {
       db.tournaments = db.tournaments.filter(x => x.id !== body.tournamentId);
       if (db.defaultId === body.tournamentId) db.defaultId = (db.tournaments[0] || {}).id || null;
+      if (db.alerts && body.tournamentId) delete db.alerts[body.tournamentId];
+      if (body.tournamentId) await kv(["DEL", pushKey(space, body.tournamentId), sentKey(space, body.tournamentId), msgLogKey(space, body.tournamentId)]).catch(() => {});
     } else if (a === "lock") {
       const cur = find(body.tournamentId);
       if (!cur) return res.status(404).json({ error: "no such tournament" });
@@ -1643,6 +1965,9 @@ async function handlePost(space, req, res, body, attempt) {
     }
 
     const t = await writeDb(db);
+    // Anything that can change who is next on a court checks the game alerts.
+    if (ALERT_ACTIONS.has(a) && body.tournamentId) await runAlerts(space, db, body.tournamentId);
     return res.status(200).json({ t, db: pub(db, isAdmin) });
   }
 }
+const ALERT_ACTIONS = new Set(["score", "clearScore", "update", "setOrder", "setCourts", "setQual", "setMix", "toggleBye", "setGameNo"]);
