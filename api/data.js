@@ -877,6 +877,7 @@ function sanitizeTournament(body, existing, organizerCode) {
     zip: clean(body.zip, 10),
     phone: clean(body.phone, 30),
     email: clean(body.email, 80),
+    playerScoring: body.playerScoring == null ? !!(existing && existing.playerScoring) : !!body.playerScoring,
     scorePin: (() => { const p = String(body.scorePin == null ? (existing ? existing.scorePin || "" : "") : body.scorePin).trim(); return /^\d{4,12}$/.test(p) && !(organizerCode && organizerCode(p)) ? p : ""; })(),
     events: events.length ? events : prev,
     requireTeamName,
@@ -948,7 +949,7 @@ const TOO_MANY = { error: "Too many wrong passcodes. Wait 15 minutes and try aga
 // ---- limits on the forms anyone can use (no passcode) -------------------------
 // Per device (IP), per 10 minutes. Organizers (correct passcode) are not limited.
 // Generous enough for a few players sharing one Wi-Fi; they slow down mass fakes.
-const OPEN_LIMITS = { register: 8, waitlist: 8, note: 6, signWaiver: 30, waiverCode: 10, joinCode: 10, joinClub: 20, pushSub: 40, pushUnsub: 40, pushTest: 10 };
+const OPEN_LIMITS = { register: 8, waitlist: 8, note: 6, signWaiver: 30, waiverCode: 10, joinCode: 10, joinClub: 20, pushSub: 40, pushUnsub: 40, pushTest: 10, scoreReport: 30 };
 const OPEN_WINDOW = 10 * 60;
 async function openLimited(space, req, action) {
   const max = OPEN_LIMITS[action];
@@ -1227,8 +1228,8 @@ async function handleOrgAdmin(req, res, body, attempt) {
 
 async function handlePost(space, req, res, body, attempt) {
   {
-    const OPEN = new Set(["note", "register", "waitlist", "signWaiver", "waiverCode", "joinCode", "joinClub", "pushSub", "pushUnsub", "pushTest"]);   // actions that need no passcode
-    const SCORE_ONLY = new Set(["score", "clearScore"]);      // actions a tournament's results passcode may do
+    const OPEN = new Set(["note", "register", "waitlist", "signWaiver", "waiverCode", "joinCode", "joinClub", "pushSub", "pushUnsub", "pushTest", "scoreReport"]);   // actions that need no passcode
+    const SCORE_ONLY = new Set(["score", "clearScore", "scoreApprove", "scoreReject"]);      // actions a tournament's results passcode may do
     const pin = String(body.pin || "").slice(0, 16);
     const { db } = await readDb(space);
     const organizerCode = p => isOrganizerCode(space, p) || sameSecret(p, ADMIN_PIN);
@@ -1753,6 +1754,47 @@ async function handlePost(space, req, res, body, attempt) {
       return res.status(200).json({ t, db: pub(db, isAdmin) });
     }
 
+    // ---- players enter their own scores; the desk approves each -------------
+    if (a === "scoreReport") {
+      const tour = find(body.tournamentId);
+      if (!tour) return res.status(404).json({ error: "no such tournament" });
+      if (!tour.playerScoring) return res.status(403).json({ error: "Scores for this tournament are entered at the desk." });
+      if (tour.locked || tour.archived) return res.status(423).json({ error: "Scoring is closed for this tournament." });
+      const TM = await tmodel();
+      const row = TM.master(JSON.parse(JSON.stringify(tour))).find(r => r.ev.id === body.eventId && r.m.id === String(body.id || ""));
+      if (!row || row.m.ready === false || !row.m.teamA || !row.m.teamB) return res.status(404).json({ error: "That game isn\u2019t ready yet." });
+      if (row.m.status === "done") return res.status(409).json({ error: "This game already has an official score." });
+      const [sa, sb] = rowSides(row), n = pNorm(body.name);
+      if (!sa.concat(sb).some(x => pNorm(x) === n)) return res.status(403).json({ error: "Only players in this game can send its score." });
+      const open = (row.m.games || []).filter(gm => gm.status !== "done").map(gm => gm.id);
+      const games = (Array.isArray(body.games) ? body.games : []).slice(0, 5)
+        .map(gm => ({ id: String(gm && gm.id || ""), a: clampScore(gm && gm.a), b: clampScore(gm && gm.b) }))
+        .filter(gm => open.includes(gm.id) && (gm.a || gm.b));
+      if (!games.length) return res.status(400).json({ error: "Enter the score first." });
+      if (games.some(gm => gm.a === gm.b)) return res.status(400).json({ error: "A game can\u2019t end in a tie." });
+      tour.reports = tour.reports && typeof tour.reports === "object" ? tour.reports : {};
+      tour.reports[row.ev.id + "|" + row.m.id] = { eid: row.ev.id, mid: row.m.id, games, by: [...sa, ...sb].find(x => pNorm(x) === n), at: Date.now() };
+      const t = await writeDb(db);
+      return res.status(200).json({ t, db: pub(db, isAdmin) });
+    }
+    if (a === "scoreApprove" || a === "scoreReject") {
+      const tour = find(body.tournamentId);
+      if (!tour) return res.status(404).json({ error: "no such tournament" });
+      const key = String(body.key || ""), rep = tour.reports && tour.reports[key];
+      if (!rep) return res.status(404).json({ error: "That score was already handled." });
+      if (a === "scoreApprove") {
+        if (tour.locked) return res.status(423).json({ error: "tournament locked" });
+        const ev = findEv(tour, rep.eid);
+        if (!ev) return res.status(404).json({ error: "no such event" });
+        ev.results = ev.results || {};
+        rep.games.forEach(gm => { ev.results[gm.id] = { a: gm.a, b: gm.b, status: "done" }; });
+      }
+      delete tour.reports[key];
+      const t = await writeDb(db);
+      if (a === "scoreApprove") await runAlerts(space, db, tour.id);
+      return res.status(200).json({ t, db: pub(db, isAdmin) });
+    }
+
     // ---- game alerts and messages -------------------------------------------
     if (a === "pushTest") {
       const tour = find(body.tournamentId);
@@ -1857,6 +1899,8 @@ async function handlePost(space, req, res, body, attempt) {
       ev.results = ev.results || {};
       if (a === "clearScore") delete ev.results[id];
       else ev.results[id] = { a: clampScore(body.a), b: clampScore(body.b), status: body.status === "live" ? "live" : "done" };
+      // An official score replaces a player's report for that match.
+      if (tour.reports) delete tour.reports[ev.id + "|" + id.split("#")[0]];
     } else if (a === "create") {
       const t = sanitizeTournament(body.tournament || {}, null, organizerCode);
       const de1 = datesErr(t, db); if (de1) return res.status(400).json({ error: de1 });
@@ -1880,6 +1924,7 @@ async function handlePost(space, req, res, body, attempt) {
       (copy.events || []).forEach(e => { e.id = rid("ev"); e.results = {}; e.waitlist = []; });
       copy.notes = [];
       copy.waivers = [];
+      copy.reports = {};
       copy.locked = false;
       copy.archived = false;
       copy.createdAt = Date.now();
@@ -1970,4 +2015,4 @@ async function handlePost(space, req, res, body, attempt) {
     return res.status(200).json({ t, db: pub(db, isAdmin) });
   }
 }
-const ALERT_ACTIONS = new Set(["score", "clearScore", "update", "setOrder", "setCourts", "setQual", "setMix", "toggleBye", "setGameNo"]);
+const ALERT_ACTIONS = new Set(["scoreApprove", "score", "clearScore", "update", "setOrder", "setCourts", "setQual", "setMix", "toggleBye", "setGameNo"]);
