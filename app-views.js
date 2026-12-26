@@ -241,6 +241,9 @@ function viewForm() {
       '<div><label>End time</label><input type="time" data-field="endTime" value="' + esc(f.endTime) + '"></div></div>';
     h += '<div class="fsec"><label>Results passcode</label><input type="text" inputmode="numeric" pattern="[0-9]*" data-field="scorePin" value="' + esc(f.scorePin || '') + '" maxlength="12" placeholder="4 to 12 digits, e.g. 261047">' +
       '<div class="fnote">Give this to scorekeepers. It only enters and clears game results for this tournament \u2014 no setup, registration or other changes. Leave blank to allow only the organizer passcode.</div></div>';
+    h += '<div class="fsec"><label>Player scoring</label><button type="button" class="regtoggle ' + (f.playerScoring ? 'on' : 'off') + '" data-ps="toggle">' +
+      (f.playerScoring ? '\u25cf Players enter their own scores' : '\u25cb Off \u2014 scores entered at the desk') + '</button>' +
+      '<div class="fnote">' + (f.playerScoring ? 'Players send the score of their game from the Me tab. Each one waits on the Now tab under <b>Scores to approve</b> until you or a scorer approves it. Scores entered with a passcode count right away.' : 'Only the organizer and results passcodes enter scores, as before.') + '</div></div>';
     h += themeField(f);
     h += '<div class="facts" style="margin:4px 0 0;grid-template-columns:1fr 1fr;display:grid"><button type="button" class="fbtn ghost" data-act="opentypes">⚙ Manage event types</button><button type="button" class="fbtn ghost" data-act="opendirs">👤 Manage directors</button><button type="button" class="fbtn ghost" data-act="openthemes" style="grid-column:1/-1">🎨 Manage themes</button></div>';
     G.general = h; h = _h;
@@ -608,6 +611,7 @@ function tabNow(t, e, v) {
     }).join('') + '</select></label>';
     h += '</div>';
   }
+  h += psrDesk(t);
   h += alOrgBox(t);
   if (t.locked) h += '<div class="snap">Scoring locked — results are final</div>';
   var filtered = fd !== "all" || fc !== "all";
@@ -673,6 +677,8 @@ function viewHelp() {
   h += sec("Finding your tournament", '<p>The home screen lists every open tournament. Tap one to open it. Past tournaments are under <b>Archived</b>, newest first.</p>' +
     '<p>Each tournament can have its own <b>theme</b>, so its pages may look different (holiday colors, snow in the header…). The home screen always uses the standard look.</p>' +
     '<p>If a tournament has more than one division (e.g. Men’s Doubles and Mixed), the chips at the top switch between them. Most tabs can also show <b>All divisions</b> at once.</p>');
+  h += sec("Players enter their own scores", '<p>This is optional, per tournament. Turn on <b>Player scoring</b> in the tournament setup, under Results passcode. Players then see <b>Enter score</b> under each of their games on the <b>Me</b> tab, send the score, and see \u201cwaiting for approval\u201d.</p>' +
+    '<p>Each score waits on the <b>Now</b> tab under <b>Scores to approve</b>. The organizer or a scorer taps <b>Approve</b> (the score becomes official, and standings and game alerts move on) or <b>Reject</b>. To change a score, tap the game and enter the right one: scores entered with the organizer or results passcode count right away and replace the player\u2019s. With Player scoring off (the default), scores are entered at the desk only, as before.</p>');
   h += sec("Game alerts and messages", '<p><b>Players:</b> on the <b>Me</b> tab, pick your name and tap <b>Alert me when I\u2019m up</b>. Your phone then gets a notification when you\u2019re <b>on deck</b> (next on a court) and when it\u2019s <b>your turn</b>. <b>Send me a test</b> checks that alerts show on your phone. On iPhone, first tap <b>Share</b> and <b>Add to Home Screen</b>, then open DinkCup from the new icon: iPhones only show alerts from Home Screen apps.</p>' +
     '<p><b>Organizers:</b> on the <b>Now</b> tab, tap <b>Start game alerts</b> when play begins. Alerts follow the courts and running order on the Now tab and the scores you enter; each alert goes out once. Tap <b>Stop alerts</b> at the end of the day. <b>Message players</b> sends an email and/or a phone alert to everyone, one division or the waitlist. Emails come from signed waivers and Club players, and replies go to the tournament\u2019s contact email.</p>');
   h += sec("Your games (Me tab)", '<p>Open the <b>Me</b> tab and pick your name. Your phone remembers it for this tournament. You’ll see, across every division you play in:</p><ul class="hlplist">' +

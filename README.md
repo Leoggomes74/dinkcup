@@ -442,3 +442,9 @@ Without either, comments still post — no email is sent.
 - **Message players** (Now tab, organizers) sends email and/or phone alerts to everyone, a division or the waitlist. Emails come from the newest signed waiver, then Club players (member clubs too for inter-clubs). Replies go to the tournament's contact email. There's a limit of 20 messages per tournament per day, and the last 20 are listed.
 - How it works: standard Web Push, through `sw.js`. It is a service worker that only shows notifications and caches nothing. The push key pair is created on first use and kept in Redis (`dc:vapid`), so nothing needs setting up in Vercel. Phones are stored per tournament under `<club>:push:<tournament>`. The server only sends to the Chrome/Android, Firefox, Apple and Microsoft push services. The `web-push` package is in `package.json`.
 - Test-only: `PUSH_OUTBOX_KEY` puts pushes into a Redis list instead of sending them. Never set it on Vercel.
+
+## Players enter their own scores (optional, per tournament)
+
+- Setup has a **Player scoring** switch, under Results passcode. It is off by default, and with it off, scores are entered with the organizer or results passcode only, as before.
+- With it on, players pick their name on the Me tab and tap **Enter score** under any of their unfinished games (one or more game scores for best-of-3). The server checks that the name plays in that game, that there are no ties, and that the game isn't already official. The report is stored in `tournament.reports["<division>|<match>"]`, one per match; a newer report from either team replaces it.
+- The Now tab shows organizers and scorers **Scores to approve**. *Approve* writes the scores as official (and moves game alerts on); *Reject* discards the report. A score entered with a passcode is official at once and clears any report for that match. A copied tournament starts with no reports; a locked tournament takes none.

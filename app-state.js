@@ -385,7 +385,7 @@ function openEdit(id) {
     if (!t) return;
     S.form = {
       mode: "edit", id: t.id, name: t.name, director: t.director || "", directorId: t.directorId || "", fee: t.fee || "",
-      regActive: t.regActive !== false, requireTeamName: t.requireTeamName !== false, waiverOn: t.waiverOn !== false, waiverText: t.waiverText || (DC.org ? "" : WAIVER_DEFAULT), waiverMode: t.waiverText || !DC.org ? "own" : "club", waiverFromClub: !!t.waiverFromClub,
+      regActive: t.regActive !== false, requireTeamName: t.requireTeamName !== false, playerScoring: !!t.playerScoring, waiverOn: t.waiverOn !== false, waiverText: t.waiverText || (DC.org ? "" : WAIVER_DEFAULT), waiverMode: t.waiverText || !DC.org ? "own" : "club", waiverFromClub: !!t.waiverFromClub,
       courtCount: t.courtCount || 0, courtNames: (TModel.courtsOf(t) || []).slice(),
       seqMode: TModel.seqOf(t).mode, seqDivOrder: TModel.seqOf(t).divOrder, seqByDay: TModel.seqOf(t).byDay, seqStages: TModel.seqOf(t).stages,
       seqWas: JSON.stringify(TModel.seqOf(t)),
@@ -492,7 +492,7 @@ function submitForm() {
     address: String(f.address || "").trim(), city: String(f.city || "").trim(), state: String(f.state || "").trim().toUpperCase(), zip: String(f.zip || "").trim(), phone: String(f.phone || "").trim(), email: String(f.email || "").trim(),
     scorePin: f.scorePinTouched ? String(f.scorePin || "").trim() : undefined,
     regActive: f.regActive !== false, requireTeamName: f.requireTeamName !== false,
-    waiverOn: f.waiverOn !== false, waiverText: wvSaveText(f),
+    playerScoring: !!f.playerScoring, waiverOn: f.waiverOn !== false, waiverText: wvSaveText(f),
     courtCount: parseInt(f.courtCount, 10) || 0,
     courtNames: (f.courtNames || []).map(function (n) { return String(n || "").trim(); }),
     seqMode: f.seqMode === "block" ? "block" : "alternate", seqDivOrder: f.seqDivOrder === "time" ? "time" : "setup",

@@ -192,7 +192,7 @@ function meRow(g) {
     '<div class="steams"><i>vs</i> ' + esc(g.side.opp) + '</div>' +
     (g.side.oppPl || g.side.partner ? '<div class="splayers">' + (g.side.partner ? 'With ' + esc(g.side.partner) : '') + (g.side.partner && g.side.oppPl ? ' \u00b7 ' : '') + (g.side.oppPl ? 'vs ' + esc(g.side.oppPl) : '') + '</div>' : '') +
     '<div class="sscore">' + (g.done || g.live ? meScore(g) : (g.ahead ? g.ahead + ' game' + (g.ahead > 1 ? 's' : '') + ' ahead' : 'Next on court') + ' \u00b7 ' + esc(shortWhen(g.ev))) + '</div>' +
-    '</div><div class="meres">' + res + '</div></div>';
+    psrRow(tour(), g) + '</div><div class="meres">' + res + '</div></div>';
 }
 
 function tabMe(t) {
